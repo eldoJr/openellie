@@ -61,6 +61,12 @@ class Settings:
     max_attachment_bytes: int = 4_000_000
     max_text_attachment_chars: int = 20_000
     daily_heavy_limit: int = 50
+    stt_model: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    max_voice_seconds: int = 120
+    max_voice_bytes: int = 2_000_000
+    spoken_replies: str = "auto"  # "auto" = answer a voice note with a voice note
+    tts_voice: str = ""  # empty = the macOS system voice
+    tts_max_chars: int = 800
     fallback_enabled: bool = True
     breaker_failures: int = 2
     breaker_cooldown_s: float = 60.0
@@ -76,6 +82,8 @@ class Settings:
             raise ConfigError("base_url must use https://")
         if self.heavy_reasoning_effort not in ("none", "low", "high"):
             raise ConfigError("heavy_reasoning_effort must be none, low or high")
+        if self.spoken_replies not in ("auto", "always", "never"):
+            raise ConfigError("spoken_replies must be auto, always or never")
         if not 1 <= self.port <= 65535:
             raise ConfigError("port must be between 1 and 65535")
 

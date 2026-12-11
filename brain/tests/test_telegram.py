@@ -39,7 +39,10 @@ class FakeTelegram:
             body = self.files.get(path)
             return httpx.Response(200, content=body) if body is not None else httpx.Response(404)
         method = request.url.path.rsplit("/", 1)[-1]
-        params = json.loads(request.content or b"{}")
+        if request.headers.get("content-type", "").startswith("multipart/"):
+            params = {"multipart_bytes": len(request.content)}  # e.g. sendVoice uploads
+        else:
+            params = json.loads(request.content or b"{}")
         self.calls.append((method, params))
         if self.fail_next:
             body, self.fail_next = self.fail_next, None

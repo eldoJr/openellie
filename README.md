@@ -28,7 +28,7 @@ openellie is written from scratch, with security as the main design constraint. 
 | NVIDIA NIM hosted API for the LLM | Running local models as the main model |
 | Rust terminal app with guided setup | Third-party skill or plugin marketplace |
 | Angular web UI on localhost | Other chat apps |
-| Voice on iPhone and Android (native app, hosted speech) | |
+| Voice: Telegram voice notes (built), native iPhone and Android app (later) | |
 | Lobster personality | |
 
 ## Goals
@@ -51,7 +51,7 @@ Using NVIDIA NIM means the assistant is **local-first, not fully offline**.
 | Chat history, memory, config, API keys, approvals | The prompt sent to the model on each turn (your message, recent history, memory snippets, tool output, and any image or document you send) goes to NVIDIA |
 | The assistant service and all its logic | Messages pass through Telegram, as they do for any chat |
 
-You accepted this trade-off. Keep sensitive material out of what the assistant reads, and review NVIDIA's terms before relying on it for private content. If you add a hosted speech API, your voice audio also goes to that provider.
+You accepted this trade-off. Keep sensitive material out of what the assistant reads, and review NVIDIA's terms before relying on it for private content. Voice notes are sent to NVIDIA for transcription, so your audio goes there too. Spoken replies are made on your Mac and do not leave it.
 
 ## Why build our own
 
@@ -137,10 +137,19 @@ Start with one model. Add routing (Fast for short text, Heavy for images, files,
 
 ### 3. Voice
 
-- **Voice notes in Telegram (first):** send an audio message and get a reply as text, or as a spoken voice note. This needs no extra network setup.
-- **Native phone app (later):** an iPhone and Android app with push-to-talk and spoken replies, reached over Tailscale. A web page or PWA is not planned.
-- **Hosted speech:** speech-to-text and text-to-speech call a hosted API. Audio leaves your device, so the provider becomes a second party that sees your data. ❓ Which provider? Candidates (none verified yet): NVIDIA speech models on build.nvidia.com (keeps one vendor and one key), OpenAI, Deepgram, ElevenLabs. Check price, latency, data retention and whether audio is used for training.
-- **Phone app tech:** ❓ Options are Swift plus Kotlin (best audio and background behavior, two codebases), Flutter or React Native (one codebase). A native iOS app needs an Apple Developer account (paid, yearly) to install on a real device beyond short test builds. Android needs none.
+**Telegram voice notes (built).** Send a voice note and the bot:
+
+1. downloads it and converts it to 16 kHz WAV in a separate, time-limited process (a crash or hang in the audio decoder cannot take down the assistant),
+2. transcribes it with NVIDIA's omni model through the same API key, and shows you the transcript (`🎤 ...`) so a misheard word is obvious,
+3. answers like a normal message, and sends the answer as a voice note too.
+
+**Spoken replies use the macOS `say` command**, converted to M4A with `afconvert`. NVIDIA's hosted API has no plain REST speech-synthesis endpoint (checked: `/v1/audio/speech` returns 404), so this keeps the reply text on your Mac and adds no provider. `spoken_replies` in `config.toml` is `auto` (voice in, voice out), `always` or `never`. `tts_voice` picks a macOS voice.
+
+Limits and caveats:
+- **Privacy:** the voice note itself is sent to NVIDIA for transcription. Nothing else about the audio is kept: the audit log records sizes only, and memory stores the transcript as `[voice] ...`.
+- **Language:** the omni model card says English only. Other languages are untested here.
+- **Limits:** 120 seconds and 2 MB per voice note (`max_voice_seconds`, `max_voice_bytes`). Replies are spoken up to 800 characters (`tts_max_chars`).
+- **Not built:** the native phone app with push-to-talk (needs a decision on Swift/Kotlin or Flutter/React Native, and a paid Apple Developer account for iPhone).
 
 ### 4. Guided setup
 
@@ -333,7 +342,7 @@ Security notes for this stack:
 5. **Web UI (built):** Angular app served by the brain on localhost. Sign in by pasting the local API token (kept in tab memory only). Pages: chat with streaming, status, approvals (with a confirmation dialog), audit log. Hardened with CSP, host and origin checks, and no HTML injection of model output.
 6. **Images and documents (built, image path not yet verified live):** Telegram photos, JPEG/PNG/WebP files and plain text files go to the Heavy model, labelled as untrusted data. Type is decided from the bytes, size is capped (4 MB), and memory stores only a placeholder. PDFs are deferred: they need a PDF library and isolation, which is a separate decision.
 7. **Model routing and fallback (built):** fast model for chat, heavy model for photos, files and `/deep <question>`. If a model fails before its first token, the router retries once and then tries the other model. A circuit breaker pauses a model after repeated failures. Photos never fall back to the text-only model. Fallback to a different provider (LiteLLM) is not built, because no second provider is configured.
-8. **Voice:** Telegram voice notes with hosted speech, then the native phone app over Tailscale.
+8. **Voice:** Telegram voice notes (built: NVIDIA transcription, macOS speech for replies). The native phone app over Tailscale is still to do.
 9. **First tools:** read-only and confirm-first tools (for example reminders), then sandboxed execution.
 10. **Personality and polish:** lobster persona file, docs, signed releases.
 
@@ -343,7 +352,7 @@ Security notes for this stack:
 - **Early-access model:** the Heavy model is labelled early access and may change.
 - **Prompt injection is not solved:** the controls reduce the damage but do not remove the risk. Keeping the first version tool-light is deliberate.
 - **MacBook availability:** sleep and travel take the assistant offline. See [Running on your MacBook](#running-on-your-macbook).
-- **Hosted speech:** adds a second provider that sees your audio. ❓ Which one?
+- **Voice audio goes to NVIDIA** for transcription, the same vendor as the model. Spoken replies stay on the Mac. ❓ A hosted voice for replies would add a second provider.
 - **Phone app:** ❓ Swift plus Kotlin, or Flutter or React Native? ❓ Are you willing to pay for an Apple Developer account for iPhone?
 - **Three languages:** Python, Rust and TypeScript triple the tooling and dependency audit work. ❓ If this slows you down, the Rust CLI could start as a thin Python command and be rewritten later.
 - **Telegram trust:** bot chats are not end-to-end encrypted, so Telegram can read them. Accepted.

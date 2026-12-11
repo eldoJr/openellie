@@ -18,6 +18,7 @@ from collections import defaultdict
 
 import httpx
 
+from . import speech
 from .allowlist import Allowlist
 from .attachments import (
     UNTRUSTED_NOTE,
@@ -46,6 +47,7 @@ CHUNK_LIMIT = 4000  # leave headroom under Telegram's hard limit
 HELP_TEXT = (
     "Ahoy! I'm Ellie 🦞 Ask me anything.\n\n"
     "Send a photo or a text file and I will read it.\n"
+    "Send a voice note and I will listen and answer.\n"
     "/deep <question> uses the big model (slower)\n"
     "/remember <text> saves a note about you\n"
     "/notes lists your notes\n"
@@ -92,9 +94,13 @@ class TelegramClient:
         await self._http.aclose()
 
     async def call(self, method: str, **params):
+        files = params.pop("_files", None)
         for attempt in (1, 2):
             try:
-                resp = await self._http.post(method, json=params)
+                if files:
+                    resp = await self._http.post(method, data=params, files=files)
+                else:
+                    resp = await self._http.post(method, json=params)
             except httpx.HTTPError as exc:
                 # Do not include str(exc): it can contain the URL, and so the token.
                 raise TelegramApiError(f"network error: {type(exc).__name__}") from None
@@ -135,6 +141,11 @@ class TelegramClient:
             if "not modified" in str(exc):
                 return
             raise
+
+    async def send_voice(self, chat_id: int, audio: bytes, filename: str = "reply.m4a") -> dict:
+        return await self.call(
+            "sendVoice", chat_id=chat_id, _files={"voice": (filename, audio, "audio/mp4")}
+        )
 
     async def get_file(self, file_id: str) -> dict:
         return await self.call("getFile", file_id=file_id)
@@ -240,6 +251,8 @@ class TelegramBot:
         self._settings = settings
         self._poll_timeout = poll_timeout
         self._edit_interval = edit_interval_s
+        self._state_dir = state_dir
+        self._nim = nim
         self._offset_path = state_dir / "telegram_offset"
         self._offset = self._load_offset()
         self.memory = memory or Memory(None)
@@ -338,7 +351,10 @@ class TelegramBot:
 
         text = msg.get("text")
         if not isinstance(text, str):
-            await self._handle_attachment(msg, chat_id, user_id)
+            if isinstance(msg.get("voice"), dict):
+                await self._handle_voice(msg["voice"], chat_id, user_id)
+            else:
+                await self._handle_attachment(msg, chat_id, user_id)
             return
         command, _, arg = text.partition(" ")
         deep = False
@@ -367,6 +383,65 @@ class TelegramBot:
 
         async with self._locks[chat_id]:  # keep one chat's replies in order
             await self._respond(chat_id, user_id, text, deep=deep)
+
+    async def _handle_voice(self, voice: dict, chat_id: int, user_id: int) -> None:
+        """A voice note: transcribe it, show the transcript, then answer like a text message."""
+        send = self.client.send_message
+        cfg = self._settings
+        file_id = voice.get("file_id")
+        if not isinstance(file_id, str):
+            return
+        if self._router is None or self._nim is None:
+            await send(chat_id, "My model is not configured. Run: openellie onboard")
+            return
+        too_long = (
+            isinstance(voice.get("duration"), int) and voice["duration"] > cfg.max_voice_seconds
+        )
+        if too_long or (voice.get("file_size") or 0) > cfg.max_voice_bytes:
+            await send(
+                chat_id,
+                f"That voice note is too long. The limit is {cfg.max_voice_seconds} seconds.",
+            )
+            return
+        decision = self._policy.admit(user_id, "")
+        if not decision.allowed:
+            if decision.reply:
+                await send(chat_id, decision.reply)
+            return
+
+        await self.client.send_chat_action(chat_id)
+        try:
+            info = await self.client.get_file(file_id)
+            data = await self.client.download_file(info["file_path"], cfg.max_voice_bytes)
+            wav = await speech.decode_to_wav(data, cfg.max_voice_seconds)
+            transcript = await speech.transcribe(self._nim, cfg.stt_model, wav)
+        except speech.AudioError as exc:
+            self.audit.record("voice_rejected", user_id=user_id)
+            await send(chat_id, str(exc))
+            return
+        except (TelegramApiError, KeyError) as exc:
+            log.warning("voice download failed: %s", type(exc).__name__)
+            self.audit.record("voice_failed", user_id=user_id, stage="download")
+            await send(chat_id, "I could not download that voice note. Please try again.")
+            return
+        except NimError as exc:
+            self.audit.record(
+                "voice_failed", user_id=user_id, stage="transcribe", status=exc.status
+            )
+            await send(
+                chat_id,
+                "I could not understand that voice note right now. Please try again, or type it.",
+            )
+            return
+        if len(transcript) > cfg.max_message_chars:
+            await send(chat_id, "That voice note is too long for me. Please shorten it.")
+            return
+
+        self.audit.record("voice_in", user_id=user_id, bytes=len(data), chars=len(transcript))
+        # Show what was heard, so a misheard word is obvious before the answer arrives.
+        await send(chat_id, f"🎤 {transcript[:500]}")
+        async with self._locks[chat_id]:
+            await self._respond(chat_id, user_id, transcript, voice_in=True)
 
     async def _handle_attachment(self, msg: dict, chat_id: int, user_id: int) -> None:
         """Photos, image files and plain text files. Everything in them is untrusted."""
@@ -473,6 +548,7 @@ class TelegramBot:
         text: str,
         attachment: Attachment | None = None,
         deep: bool = False,
+        voice_in: bool = False,
     ) -> None:
         history = self.memory.history(chat_id, self._settings.history_messages, MAX_HISTORY_CHARS)
         system = SYSTEM_PROMPT + self.memory.notes_prompt(user_id)
@@ -508,6 +584,8 @@ class TelegramBot:
         answer = "".join(reply)
         # Memory keeps a short placeholder, never the file or image itself.
         stored = text if attachment is None else f"[{attachment.label}] {text}".strip()
+        if voice_in:
+            stored = f"[voice] {text}"
         self.memory.add_exchange(chat_id, stored, answer)
         self.audit.record(
             "reply",
@@ -516,3 +594,21 @@ class TelegramBot:
             chars_out=len(answer),
             model=routed.model,
         )
+        mode = self._settings.spoken_replies
+        if mode == "always" or (mode == "auto" and voice_in):
+            await self._speak(chat_id, user_id, answer)
+
+    async def _speak(self, chat_id: int, user_id: int, answer: str) -> None:
+        """Send the answer as a voice note. The text reply was already delivered, so a
+        failure here is logged and otherwise ignored."""
+        text = speech.speakable(answer, self._settings.tts_max_chars)
+        if not text or not speech.tts_available():
+            return
+        await self.client.send_chat_action(chat_id, "record_voice")
+        try:
+            audio = await speech.synthesize(text, self._settings.tts_voice, self._state_dir / "tmp")
+            await self.client.send_voice(chat_id, audio)
+        except (speech.AudioError, TelegramApiError) as exc:
+            log.warning("spoken reply skipped: %s", exc)
+            return
+        self.audit.record("voice_out", user_id=user_id, chars=len(text), bytes=len(audio))

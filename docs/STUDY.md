@@ -59,6 +59,16 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - Fallback rules: only before the first token; not for 400/401/403/404/413/422 (a bad key or request would fail on the other model too); an empty answer counts as a failure.
 - Open: should a persistent image-screening outage (HTTP 503 on image input) be shown to the user with a retry-later time? Open: a second provider for real redundancy.
 
+## Voice (live checks, 2026-12-11)
+
+- NVIDIA's hosted API has **no** REST speech routes: `/v1/audio/transcriptions` (nemotron-transcribe, whisper-large-v3, parakeet) and `/v1/audio/speech` (magpie) all return 404. The speech models on build.nvidia.com are listed with self-hosted NIM instructions; their hosted protocol was not found. Probably gRPC (not tried).
+- The omni chat model (`nemotron-3-nano-omni-30b-a3b-reasoning`) accepts audio through the normal chat endpoint (`input_audio` with `format: "wav"`, or an `audio_url` data URI). `format: "ogg"` is rejected (HTTP 400), so Opus must be converted first.
+- Transcription of a 4 s synthetic voice clip: exact transcript in 1.2 to 1.8 s with thinking off. With thinking on, the model paraphrased instead of transcribing ("Buy oat milk and..." dropped "Remind me to"). Keep thinking off for transcription.
+- Not yet checked: real human speech with noise or accents, languages other than English, long recordings, mp3 input.
+- Opus decoding uses `soundfile` (bundled libsndfile 1.2.2 with Opus). This adds two dependencies (soundfile, numpy) and a C parser for untrusted audio. Mitigation: it runs in a separate process with a CPU limit and timeout. That is crash isolation, not a sandbox. Open: stricter sandboxing.
+- Text to speech: macOS `say` plus `afconvert -f m4af -d aac` produced a valid M4A in about 1.4 s. Telegram `sendVoice` with M4A was tested only against a mock, not live.
+- Open: a hosted TTS provider if you want a better voice than macOS `say`. Open: `nemotron-transcribe` (multilingual) if a hosted route turns up.
+
 ## Topics to study
 
 **Telegram**
