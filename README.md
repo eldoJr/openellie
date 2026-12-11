@@ -210,13 +210,16 @@ openellie allow             # lists who messaged the bot
 openellie allow <id>        # approve your own Telegram user ID
 openellie allowed           # list approved users
 openellie deny <id>         # remove a user
+openellie audit             # recent events (who, what kind, sizes; never message text)
+openellie doctor            # check permissions, bind address, Keychain and service health
 ```
 
 Layout:
 
 ```
-brain/   Python FastAPI service (config, secrets, NIM client, local API)
-cli/     Rust terminal app (onboard, status, chat, telegram, allow, deny)
+brain/   Python FastAPI service (config, secrets, NIM client, Telegram, policy, audit, local API)
+         brain/scripts/bench_ttft.py measures time to first token
+cli/     Rust terminal app (onboard, status, chat, telegram, allow, deny, audit, doctor)
 docs/    Study notes and open questions (docs/STUDY.md)
 ```
 
@@ -315,7 +318,7 @@ Security notes for this stack:
 
 1. **Foundation (in progress, core done):** repo layout (Python brain, Rust CLI, Angular UI), config, Keychain secrets, NIM client with streaming, Rust `onboard` that verifies the API key.
 2. **Telegram (built, needs a live test):** long-polling bot with a terminal-managed allow-list, streamed replies, short in-memory history, a daily request limit and latency logging.
-3. **Policy engine and audit log:** limits, redaction, confirmation flow, `doctor` self-check.
+3. **Policy engine and audit log (built):** approval, size, per-minute and daily limits in one `Policy`; SQLite audit log without message text; `audit` and `doctor` commands. The confirmation flow for side-effect tools comes with the first tools.
 4. **Memory:** local conversation history and long-term notes in SQLite.
 5. **Web UI:** authenticated Angular chat, status and audit views on localhost.
 6. **Images and documents:** read attachments with the Heavy model, labelled as untrusted data.

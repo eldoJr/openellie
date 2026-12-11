@@ -52,6 +52,9 @@ class Settings:
     max_message_chars: int = 8000
     daily_request_limit: int = 500
     history_messages: int = 20
+    thinking: bool = False
+    rate_limit_per_minute: int = 10
+    audit_retention_days: int = 90
     allowed_origins: tuple[str, ...] = field(default_factory=tuple)
 
     def validate(self) -> None:

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .allowlist import Allowlist
+from .audit import AuditLog
 from .config import Settings
 from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
@@ -40,6 +41,7 @@ def create_app(
     *,
     bot: TelegramBot | None = None,
     allowlist: Allowlist | None = None,
+    audit: AuditLog | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -124,13 +126,23 @@ def create_app(
     @app.post("/v1/telegram/allow", dependencies=[Depends(require_token)])
     async def telegram_allow(body: AllowRequest) -> dict:
         need_allowlist().allow(body.user_id)
+        if audit:
+            audit.record("approved", user_id=body.user_id, by="terminal")
         log.info("approved telegram user %d", body.user_id)
         return {"allowed": body.user_id}
 
     @app.delete("/v1/telegram/allow/{user_id}", dependencies=[Depends(require_token)])
     async def telegram_deny(user_id: int) -> dict:
         removed = need_allowlist().deny(user_id)
+        if audit:
+            audit.record("removed", user_id=user_id, existed=removed, by="terminal")
         log.info("removed telegram user %d", user_id)
         return {"removed": removed}
+
+    @app.get("/v1/audit", dependencies=[Depends(require_token)])
+    async def audit_recent(limit: int = 50) -> dict:
+        if audit is None:
+            raise HTTPException(503, "audit log unavailable")
+        return {"events": audit.recent(limit)}
 
     return app

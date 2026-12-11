@@ -61,6 +61,14 @@ enum Command {
     },
     /// List approved Telegram user IDs
     Allowed,
+    /// Show recent events from the audit log (no message text is ever stored)
+    Audit {
+        /// How many events to show
+        #[arg(short, long, default_value_t = 30)]
+        limit: u32,
+    },
+    /// Check your setup for common security and configuration problems
+    Doctor,
 }
 
 fn main() -> ExitCode {
@@ -73,6 +81,8 @@ fn main() -> ExitCode {
         Command::Allow { user_id } => allow(user_id),
         Command::Deny { user_id } => deny(user_id),
         Command::Allowed => allowed(),
+        Command::Audit { limit } => audit(limit),
+        Command::Doctor => doctor(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -431,6 +441,203 @@ fn allowed() -> Result<(), String> {
     Ok(())
 }
 
+// ---------- audit ----------
+
+fn audit(limit: u32) -> Result<(), String> {
+    let body = brain_request(
+        reqwest::Method::GET,
+        &format!("/v1/audit?limit={}", limit.clamp(1, 200)),
+        None,
+    )?;
+    let events = body["events"].as_array().cloned().unwrap_or_default();
+    if events.is_empty() {
+        println!("No events yet.");
+        return Ok(());
+    }
+    for e in events.iter().rev() {
+        let ts = e["ts"].as_f64().unwrap_or(0.0) as i64;
+        let detail = e["detail"]
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .map(|(k, v)| format!("{k}={}", printable(&v.to_string().replace('"', ""))))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        println!(
+            "{}  {:<20} {}",
+            format_time(ts),
+            printable(e["kind"].as_str().unwrap_or("?")),
+            detail
+        );
+    }
+    Ok(())
+}
+
+/// UTC timestamp as YYYY-MM-DD HH:MM:SS, without pulling in a date library.
+fn format_time(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil-from-days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+// ---------- doctor ----------
+
+enum Check {
+    Ok(String),
+    Warn(String),
+    Fail(String),
+}
+
+fn file_mode(path: &std::path::Path) -> Option<u32> {
+    fs::metadata(path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o777)
+}
+
+fn check_private(path: &std::path::Path, want: u32, label: &str) -> Option<Check> {
+    let mode = file_mode(path)?;
+    Some(if mode & 0o077 == 0 {
+        Check::Ok(format!("{label} is owner-only ({mode:o})"))
+    } else {
+        Check::Fail(format!(
+            "{label} is readable by others ({mode:o}). Fix: chmod {want:o} {}",
+            path.display()
+        ))
+    })
+}
+
+/// Read `host = "..."` from config.toml without a TOML dependency.
+fn configured_host(dir: &std::path::Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join("config.toml")).ok()?;
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "host").then(|| v.trim().trim_matches('"').to_string())
+    })
+}
+
+fn doctor() -> Result<(), String> {
+    let dir = state_dir()?;
+    let mut checks: Vec<Check> = Vec::new();
+
+    if dir.exists() {
+        checks.extend(check_private(&dir, 0o700, "state directory"));
+    } else {
+        checks.push(Check::Warn(
+            "state directory does not exist yet. Run: openellie onboard".into(),
+        ));
+    }
+    for (file, label) in [
+        ("api_token", "API token file"),
+        ("telegram_allowlist.json", "Telegram allow-list"),
+        ("audit.sqlite", "audit log"),
+        ("telegram_offset", "Telegram offset file"),
+    ] {
+        checks.extend(check_private(&dir.join(file), 0o600, label));
+    }
+
+    match configured_host(&dir) {
+        Some(h) if !["127.0.0.1", "localhost", "::1"].contains(&h.as_str()) => {
+            checks.push(Check::Fail(format!(
+                "config.toml binds the brain to '{h}'. Use 127.0.0.1."
+            )))
+        }
+        _ => checks.push(Check::Ok("brain is configured for loopback only".into())),
+    }
+    if std::env::var("OPENELLIE_ALLOW_PUBLIC_BIND").as_deref() == Ok("1") {
+        checks.push(Check::Fail(
+            "OPENELLIE_ALLOW_PUBLIC_BIND=1 is set. Unset it.".into(),
+        ));
+    }
+
+    for (account, label, hint) in [
+        (NVIDIA_ACCOUNT, "NVIDIA key", "openellie onboard"),
+        (TELEGRAM_ACCOUNT, "Telegram bot token", "openellie telegram"),
+    ] {
+        let found = keychain_entry(account)
+            .and_then(|e| e.get_password().map_err(|e| e.to_string()))
+            .is_ok();
+        checks.push(if found {
+            Check::Ok(format!("{label} is stored in the Keychain"))
+        } else if std::env::var(if account == NVIDIA_ACCOUNT {
+            "NVIDIA_API_KEY"
+        } else {
+            "TELEGRAM_BOT_TOKEN"
+        })
+        .is_ok()
+        {
+            Check::Warn(format!(
+                "{label} comes from an environment variable. Prefer the Keychain: {hint}"
+            ))
+        } else {
+            Check::Warn(format!("{label} not found. Run: {hint}"))
+        });
+    }
+
+    match brain_url().and_then(|u| {
+        http(Duration::from_secs(3))?
+            .get(format!("{u}/health"))
+            .send()
+            .map_err(|_| "unreachable".to_string())?
+            .json::<serde_json::Value>()
+            .map_err(|_| "bad response".to_string())
+    }) {
+        Ok(h) => {
+            checks.push(Check::Ok("brain is running".into()));
+            if h["telegram_configured"] != true {
+                checks.push(Check::Warn("brain is running without Telegram".into()));
+            }
+        }
+        Err(_) => checks.push(Check::Warn(
+            "brain is not running (start: cd brain && .venv/bin/openellie-brain)".into(),
+        )),
+    }
+    if let Ok(body) = brain_request(reqwest::Method::GET, "/v1/telegram/allowed", None) {
+        let n = body["allowed"].as_array().map_or(0, Vec::len);
+        checks.push(if n == 0 {
+            Check::Warn("no Telegram users approved yet".into())
+        } else {
+            Check::Ok(format!(
+                "{n} Telegram user(s) approved. Review with: openellie allowed"
+            ))
+        });
+    }
+
+    let mut failed = 0;
+    for c in &checks {
+        match c {
+            Check::Ok(m) => println!("  ok    {m}"),
+            Check::Warn(m) => println!("  warn  {m}"),
+            Check::Fail(m) => {
+                failed += 1;
+                println!("  FAIL  {m}")
+            }
+        }
+    }
+    if failed > 0 {
+        Err(format!("{failed} problem(s) found"))
+    } else {
+        println!("\nNo blocking problems found.");
+        Ok(())
+    }
+}
+
 // ---------- status and chat ----------
 
 fn status() -> Result<(), String> {
@@ -539,6 +746,30 @@ mod tests {
     fn printable_strips_control_chars() {
         assert_eq!(printable("Sam\x1b[31m\x07"), "Sam[31m");
         assert_eq!(printable(&"x".repeat(200)).len(), 64);
+    }
+
+    #[test]
+    fn time_formatting() {
+        assert_eq!(format_time(0), "1970-01-01 00:00:00");
+        assert_eq!(format_time(1_700_000_000), "2023-11-14 22:13:20");
+        assert_eq!(format_time(1_798_000_000), "2026-12-23 04:26:40");
+    }
+
+    #[test]
+    fn private_file_check() {
+        let dir = std::env::temp_dir().join(format!("oe-doctor-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("t");
+        fs::write(&f, "x").unwrap();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(
+            check_private(&f, 0o600, "t"),
+            Some(Check::Fail(_))
+        ));
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(matches!(check_private(&f, 0o600, "t"), Some(Check::Ok(_))));
+        assert!(check_private(&dir.join("missing"), 0o600, "m").is_none());
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -14,14 +14,15 @@ import contextlib
 import logging
 import time
 from collections import defaultdict
-from datetime import date
 
 import httpx
 
 from .allowlist import Allowlist
+from .audit import AuditLog
 from .config import Settings
 from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
+from .policy import Policy
 
 # These log full request URLs, which contain the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -181,6 +182,7 @@ class TelegramBot:
         *,
         poll_timeout: int = 30,
         edit_interval_s: float = EDIT_INTERVAL_S,
+        audit: AuditLog | None = None,
     ):
         self.client = client
         self._nim = nim
@@ -192,7 +194,8 @@ class TelegramBot:
         self._offset = self._load_offset()
         self._history: dict[int, list[Message]] = defaultdict(list)
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
-        self._usage: dict[int, tuple[date, int]] = {}
+        self.audit = audit or AuditLog(None)
+        self._policy = Policy(settings, allowlist, self.audit)
         self._tasks: set[asyncio.Task] = set()
 
     # ----- lifecycle -----
@@ -218,6 +221,7 @@ class TelegramBot:
             log.error("Telegram token check failed: %s. Bot is not running.", exc)
             return
         log.info("Telegram bot @%s is polling (outbound only)", me.get("username", "?"))
+        self.audit.record("bot_started", bot=me.get("username", "?"))
         delay = 1.0
         while True:
             try:
@@ -276,7 +280,7 @@ class TelegramBot:
             return  # private chats only for now
         user_id, chat_id = sender["id"], chat["id"]
 
-        if not self.allowlist.is_allowed(user_id):
+        if not self._policy.is_approved(user_id):
             self.allowlist.note_pending(user_id, sender.get("first_name"), sender.get("username"))
             log.info("ignored message from unapproved user %d", user_id)
             return  # silent on purpose
@@ -292,38 +296,24 @@ class TelegramBot:
             return
         if text.startswith("/reset"):
             self._history.pop(chat_id, None)
+            self.audit.record("history_reset", user_id=user_id)
             await self.client.send_message(chat_id, "Fresh start. 🦞")
-            return
-        if len(text) > self._settings.max_message_chars:
-            await self.client.send_message(
-                chat_id, "That message is too long for me. Please shorten it."
-            )
             return
         if self._nim is None:
             await self.client.send_message(
                 chat_id, "My model is not configured. Run: openellie onboard"
             )
             return
-        if not self._within_daily_limit(user_id):
-            await self.client.send_message(
-                chat_id, "Daily request limit reached. Try again tomorrow."
-            )
+        decision = self._policy.admit(user_id, text)
+        if not decision.allowed:
+            if decision.reply:
+                await self.client.send_message(chat_id, decision.reply)
             return
 
         async with self._locks[chat_id]:  # keep one chat's replies in order
-            await self._respond(chat_id, text)
+            await self._respond(chat_id, user_id, text)
 
-    def _within_daily_limit(self, user_id: int) -> bool:
-        today = date.today()
-        day, count = self._usage.get(user_id, (today, 0))
-        if day != today:
-            count = 0
-        if count >= self._settings.daily_request_limit:
-            return False
-        self._usage[user_id] = (today, count + 1)
-        return True
-
-    async def _respond(self, chat_id: int, text: str) -> None:
+    async def _respond(self, chat_id: int, user_id: int, text: str) -> None:
         history = self._history[chat_id]
         history.append(Message("user", text))
         self._trim(history)
@@ -337,8 +327,12 @@ class TelegramBot:
             await out.finish()
         except NimError as exc:
             history.pop()  # do not keep a turn that got no answer
+            self.audit.record("model_error", user_id=user_id, status=exc.status, error=str(exc))
             await out.fail(f"Sorry, the model had a problem: {exc}")
             return
+        self.audit.record(
+            "reply", user_id=user_id, chars_in=len(text), chars_out=sum(len(d) for d in reply)
+        )
         history.append(Message("assistant", "".join(reply)))
         self._trim(history)
 

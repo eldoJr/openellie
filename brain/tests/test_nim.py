@@ -96,3 +96,17 @@ async def test_list_models_rejected_key():
     c = client(lambda r: httpx.Response(401))
     with pytest.raises(NimError, match="rejected"):
         await c.list_models()
+
+
+async def test_thinking_is_off_by_default_and_can_be_enabled():
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, content=sse("ok"))
+
+    await collect(client(handler))
+    assert seen[-1]["chat_template_kwargs"] == {"enable_thinking": False}
+
+    await collect(client(handler, thinking=True))
+    assert "chat_template_kwargs" not in seen[-1]

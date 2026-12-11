@@ -25,6 +25,15 @@ Topics to learn or verify while building. Add notes under each as we go, and tic
 
 Target in the README is under 1.5 s to first token. Short replies finish about 0.5 s after the first token, so the wait is mostly before the first token.
 
+### Thinking on vs off (`brain/scripts/bench_ttft.py`, 8 runs each, 1024 max tokens)
+
+| Variant | First token of any kind | First answer text | Failed runs |
+| --- | --- | --- | --- |
+| Default (thinking on) | 0.32 s | median 2.81 s (1.23 to 5.61) | 2 of 8 produced no answer text |
+| `enable_thinking: false` | 0.33 s | median 0.33 s (0.30 to 0.41) | 0 of 8 |
+
+The model streams its reasoning first, and that reasoning is hidden from the user. Chat now sends `chat_template_kwargs: {"enable_thinking": false}` by default (config key `thinking = true` turns it back on). Not yet checked: answer quality on hard tasks with thinking off, and whether the Heavy model accepts the same parameter. Plan: keep thinking on for the Heavy model and for multi-step tool work.
+
 ## Topics to study
 
 **Telegram**

@@ -44,10 +44,12 @@ class NimClient:
         *,
         timeout_s: float = 60.0,
         max_retries: int = 2,
+        thinking: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         self._api_key = api_key
         self._model = model
+        self._thinking = thinking
         self._max_retries = max_retries
         # One long-lived client: connection pooling avoids setup cost per message.
         self._http = httpx.AsyncClient(
@@ -90,6 +92,10 @@ class NimClient:
             "max_tokens": max_tokens,
             "stream": True,
         }
+        if not self._thinking:
+            # Nemotron reasons before answering by default. For chat, that delayed the
+            # first answer token from ~0.3s to ~2.8s in our benchmark (scripts/bench_ttft.py).
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         started = time.monotonic()
         attempt = 0
         while True:

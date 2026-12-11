@@ -9,6 +9,7 @@ import uvicorn
 
 from .allowlist import Allowlist
 from .api import create_app
+from .audit import AuditLog
 from .config import ConfigError, ensure_state_dir, load_settings, state_dir
 from .nim import NimClient
 from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_api_token
@@ -36,14 +37,22 @@ def build_app():
             settings.model,
             timeout_s=settings.request_timeout_s,
             max_retries=settings.max_retries,
+            thinking=settings.thinking,
         )
         if key
         else None
     )
+    audit = AuditLog(state / "audit.sqlite")
+    pruned = audit.prune(settings.audit_retention_days)
+    if pruned:
+        log.info("pruned %d audit events older than %d days", pruned, settings.audit_retention_days)
+    audit.record("service_started", model=settings.model, thinking=settings.thinking)
     allowlist = Allowlist(state / "telegram_allowlist.json")
     tg_token = get_telegram_bot_token()
     bot = (
-        TelegramBot(TelegramClient(tg_token), nim, allowlist, settings, state) if tg_token else None
+        TelegramBot(TelegramClient(tg_token), nim, allowlist, settings, state, audit=audit)
+        if tg_token
+        else None
     )
     if bot is None:
         log.info("No Telegram bot token found. Telegram is off. Run: openellie telegram")
@@ -51,7 +60,7 @@ def build_app():
         log.warning(
             "Telegram is on but nobody is approved yet. Message the bot, then run: openellie allow <id>"
         )
-    return settings, create_app(settings, token, nim, bot=bot, allowlist=allowlist)
+    return settings, create_app(settings, token, nim, bot=bot, allowlist=allowlist, audit=audit)
 
 
 def run() -> None:
