@@ -7,6 +7,8 @@ public enum BrainError: Error, Equatable, Sendable, LocalizedError {
     case notFound(String)
     case server(status: Int, message: String)
     case unreachable
+    /// A network failure with a specific cause, worded for the user.
+    case network(String)
     case invalidResponse
     case notHTTPS
 
@@ -16,8 +18,31 @@ public enum BrainError: Error, Equatable, Sendable, LocalizedError {
         case .notFound(let message): message
         case .server(_, let message): message
         case .unreachable: "Cannot reach your Mac. Check that Tailscale is on, on both devices."
+        case .network(let message): message
         case .invalidResponse: "The brain sent an unexpected answer."
         case .notHTTPS: "The brain address must start with https://."
+        }
+    }
+}
+
+extension BrainError {
+    /// Name the likely cause, so "it does not connect" can be fixed from the message.
+    static func from(_ error: URLError) -> BrainError {
+        switch error.code {
+        case .cannotFindHost, .dnsLookupFailed:
+            return .network(
+                "This phone cannot find your Mac's address. In the Tailscale app on the phone, check that it is connected and that Use Tailscale DNS is on.")
+        case .notConnectedToInternet:
+            return .network("This phone is offline.")
+        case .timedOut, .cannotConnectToHost, .networkConnectionLost:
+            return .network(
+                "Your Mac did not answer. Check that Tailscale is connected on the phone, that the Mac is awake, and that Cloudflare WARP or another VPN is off.")
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+            .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .clientCertificateRejected:
+            return .network(
+                "The secure connection to your Mac failed. On the Mac, check `tailscale serve status`.")
+        default:
+            return .network("Cannot reach your Mac (network error \(error.code.rawValue)).")
         }
     }
 }
@@ -149,6 +174,8 @@ public struct BrainClient: Sendable {
                     continuation.finish(throwing: CancellationError())
                 } catch let error as URLError where error.code == .cancelled {
                     continuation.finish(throwing: CancellationError())
+                } catch let error as URLError {
+                    continuation.finish(throwing: BrainError.from(error))
                 } catch {
                     continuation.finish(throwing: BrainError.unreachable)
                 }
@@ -189,6 +216,8 @@ public struct BrainClient: Sendable {
             reply = try await transport.send(request)
         } catch let error as BrainError {
             throw error
+        } catch let error as URLError {
+            throw BrainError.from(error)
         } catch {
             throw BrainError.unreachable
         }

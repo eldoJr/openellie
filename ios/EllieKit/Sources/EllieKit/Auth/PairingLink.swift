@@ -2,7 +2,7 @@ import Foundation
 
 /// What `openellie pair` puts in its QR code: `openellie://pair?url=<https address>&code=<code>`.
 /// Anything else is refused, so a random QR code cannot point the app somewhere odd.
-public struct PairingLink: Sendable, Equatable {
+public struct PairingLink: Sendable, Hashable {
     public let serverURL: URL
     public let code: String
 

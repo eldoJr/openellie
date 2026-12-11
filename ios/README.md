@@ -1,7 +1,84 @@
-# Ellie for iPhone: plan and report
+# Ellie for iPhone
 
-**Status: planning only. No Swift code exists yet.** This folder holds the structure and the
-decisions to make before building. Items marked ❓ are open.
+**Status: version 1 built, not yet run on a phone.** Pairing (QR or typed), chat with streamed
+replies and tool steps, approvals with Face ID, on-device dictation, replies read aloud, Face ID
+lock, and "Forget this device". The logic is in `EllieKit` and tested on the Mac (`swift test`,
+26 tests plus one live test). The app compiles for iPhone with no warnings. Nothing was run in
+the Simulator, by choice: the first real run is on your iPhone.
+
+## Run it on your iPhone
+
+You need: Tailscale on the Mac and the iPhone, signed in to the same account, and Xcode with
+your Apple ID added (Xcode > Settings > Accounts). A free Personal Team is enough.
+
+1. **Expose the brain to your tailnet.** On the Mac: `tailscale serve --bg 8787`. Note the
+   `https://<mac>.<tailnet>.ts.net` address it prints.
+2. **Tell the brain its address.** Add `public_url = "https://<mac>.<tailnet>.ts.net"` to
+   `~/.openellie/config.toml`, then `openellie service restart`. Check from the iPhone's
+   Safari that `https://<mac>.<tailnet>.ts.net/health` answers `{"status":"ok",...}`.
+3. **Open the project.** `open ios/App/Ellie.xcodeproj`. Select the **Ellie** target >
+   Signing & Capabilities > Team: your Personal Team. If Xcode says the bundle ID is taken,
+   change `dev.openellie.ellie` to something of your own, such as `com.yourname.ellie`.
+4. **Run on the phone.** Plug in the iPhone (or use the same Wi-Fi after the first cable
+   run), pick it as the run destination, press Run. The first time, the iPhone asks you to
+   trust the developer: Settings > General > VPN & Device Management > your Apple ID > Trust.
+   Developer Mode must be on (Settings > Privacy & Security > Developer Mode).
+5. **Pair.** On the Mac run `openellie pair` (add `--invert` if the code does not scan on a
+   dark terminal). In the app tap **Scan pairing code**, check that the Mac address shown is
+   yours, and tap **Pair**. The terminal prints `Paired: ...`.
+
+Free provisioning: the install stops opening after 7 days. Press Run in Xcode again; the
+pairing stays in the Keychain.
+
+**What to try first:** a plain question; "search the web for ..." (tool steps appear); "save
+a file called test.txt with hello" (an approval card, Face ID, then the result); the mic button
+for dictation; Settings > Read replies aloud. The Mac's web UI shows the same conversation.
+
+**If something fails:** the dot at the top left of Chat is green when the Mac answers, orange
+when it cannot be reached (Tailscale off, brain stopped, wrong `public_url`), red when this
+phone was removed on the Mac. `openellie service logs` shows the brain side.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `EllieKit/Sources/EllieKit/API` | `BrainClient`, `URLSessionTransport`, SSE parser, models |
+| `EllieKit/Sources/EllieKit/Auth` | `PairingLink` (QR parsing), Keychain credential store |
+| `EllieKit/Sources/EllieKit/Chat` | `Conversation`, `PendingApprovals`, tool labels |
+| `App/Ellie.xcodeproj` | Hand-written project using synchronized folders: new files in `App/Ellie` are picked up without editing it |
+| `App/Ellie/Features` | Onboarding (VisionKit QR scanner), Chat, Approvals, Settings, Voice |
+| `App/Ellie/Support` | Face ID lock, brand colour and mark |
+
+Test the package: `cd ios/EllieKit && swift test`. Live check against a test brain:
+`ELLIE_LIVE_URL=http://127.0.0.1:8799 ELLIE_LIVE_TOKEN=... swift test`.
+Compile the app without signing: `xcodebuild -project ios/App/Ellie.xcodeproj -scheme Ellie
+-destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`.
+
+## Security choices in the app
+
+- The device token is in the Keychain, `AfterFirstUnlockThisDeviceOnly`: not synced, not in
+  backups to other devices, never in `UserDefaults` or logs.
+- HTTPS only, no App Transport Security exceptions. The client refuses an `http://` address.
+- The QR code must be `openellie://pair?url=https://...&code=...` with a plain host; the app
+  shows that host and asks before sending the code. Typed values get the same checks.
+- Approval cards show the brain's text as plain text. Approving needs Face ID (or the
+  passcode); the answer carries only the request id.
+- Model replies: inline Markdown only, links shown as text and not tappable.
+- Dictation requires on-device recognition; if your language has none, the app says so and
+  sends nothing to Apple.
+- The app locks when it goes to the background (Face ID setting on by default).
+- No analytics, no crash reporting, no third-party packages.
+
+## Not in version 1
+
+- Push notifications (need a paid Apple Developer membership). Approval alerts stay in Telegram;
+  the app shows waiting requests when opened and polls every 4 seconds while in front.
+- Images and files from the phone, conversation search, iPad layout, widgets.
+- A separate conversation per device: the phone shares the web UI's conversation and limits.
+
+---
+
+The planning notes below are kept for reference.
 
 ## 1. What the app is
 
@@ -23,7 +100,7 @@ running models on the phone.
 | --- | --- |
 | Xcode | 27.2 (build 27B52) |
 | Swift | 6.4.2 |
-| Tailscale | not installed yet |
+| Tailscale | not installed yet (needed before the first run) |
 | Apple Developer Program | not checked. A paid membership is needed for TestFlight and long-lived installs on a device. Free provisioning installs expire after a short period (historically 7 days). The price could not be confirmed from Apple's site here, so check developer.apple.com/programs. ❓ |
 
 ## 3. Architecture
@@ -142,10 +219,10 @@ Not needed for v1: a new voice endpoint, push notifications.
 | # | Milestone | Needs |
 | --- | --- | --- |
 | 1 | Brain: `allowed_hosts`, pairing, device tokens, `openellie pair` (**done**) | Python and Rust work, Tailscale set up |
-| 2 | `EllieKit`: `BrainClient`, SSE parser, Keychain store, tests | Xcode |
-| 3 | App: onboarding (QR), chat screen with streaming | Real iPhone or simulator |
-| 4 | Voice: push-to-talk, on-device transcript, spoken replies | Real iPhone (the simulator microphone is unreliable) |
-| 5 | Approvals screen | Tool confirmation work in the brain |
+| 2 | `EllieKit`: `BrainClient`, SSE parser, Keychain store, tests (**done**) | Xcode |
+| 3 | App: onboarding (QR), chat screen with streaming (**built, untested on device**) | Real iPhone |
+| 4 | Voice: push-to-talk, on-device transcript, spoken replies (**built, untested on device**) | Real iPhone |
+| 5 | Approvals screen (**built, untested on device**) | Tool confirmation work in the brain |
 | 6 | Hardening: Face ID gate, device revocation, accessibility pass (VoiceOver, Dynamic Type) | |
 | 7 | TestFlight | Paid Apple Developer membership |
 

@@ -15,7 +15,11 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		E11E000000000000000000C1 /* Ellie */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Ellie; sourceTree = "<group>"; };
+		E11E000000000000000000C1 /* Ellie */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Ellie;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -175,11 +179,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = J28Q5M4N45;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Ellie;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Ellie uses the camera only to scan the pairing code shown on your Mac.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Face ID keeps Ellie locked and confirms the actions you approve.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Ellie listens only while dictation is on, to turn your words into text on this iPhone.";
@@ -206,11 +213,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = J28Q5M4N45;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Ellie;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Ellie uses the camera only to scan the pairing code shown on your Mac.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Face ID keeps Ellie locked and confirms the actions you approve.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Ellie listens only while dictation is on, to turn your words into text on this iPhone.";

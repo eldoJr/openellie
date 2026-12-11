@@ -22,3 +22,10 @@ dist/
 .openellie/
 .DS_Store
 .nx/
+
+# Xcode and SwiftPM
+xcuserdata/
+*.xcuserstate
+ios/EllieKit/.build/
+ios/EllieKit/.swiftpm/
+DerivedData/
