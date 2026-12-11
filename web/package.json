@@ -33,7 +33,6 @@
     "@angular/build": "^22.3.1",
     "@angular/cli": "^22.3.1",
     "@angular/compiler-cli": "^22.3.0",
-    "@spartan-ng/cli": "^1.11.3",
     "@tailwindcss/postcss": "^4.3.5",
     "jsdom": "^31.0.0",
     "postcss": "^8.5.34",
