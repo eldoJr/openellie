@@ -47,6 +47,7 @@ async def decode_to_wav(data: bytes, max_seconds: float) -> bytes:
     """Convert untrusted audio to 16 kHz mono WAV in a separate, time-limited process."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
+        "-P",  # do not put the working folder on the module path
         "-m",
         "openellie.audio_worker",
         str(max_seconds),
@@ -120,9 +121,17 @@ def speakable(text: str, max_chars: int) -> str:
     return (cut[: end + 1] if end > max_chars // 2 else cut).strip()
 
 
+def _tool_env() -> dict[str, str]:
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "")}
+    if "LANG" in os.environ:
+        env["LANG"] = os.environ["LANG"]
+    return env
+
+
 async def _run(*args: str, stdin: bytes | None = None) -> None:
     proc = await asyncio.create_subprocess_exec(
         *args,
+        env=_tool_env(),  # not ours: no keys or tokens for system tools either
         stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,

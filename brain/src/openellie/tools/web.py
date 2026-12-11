@@ -71,9 +71,30 @@ def is_public_address(text: str) -> bool:
         ip = ipaddress.ip_address(text.split("%")[0])
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped  # ::ffff:127.0.0.1 is really 127.0.0.1
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = _embedded_ipv4(ip)
+        if embedded is not None:
+            ip = embedded  # judge an IPv4 address carried inside IPv6 by the IPv4 address
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _RETIRED_6TO4_RELAY:
+        return False
     return ip.is_global and not ip.is_multicast
+
+
+# Forms that carry an IPv4 address in their last 32 bits. On some networks (IPv6-only with a
+# NAT64 gateway) the gateway delivers them to that IPv4 address, private ones included.
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+_RETIRED_6TO4_RELAY = ipaddress.ip_network("192.88.99.0/24")
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    if ip.ipv4_mapped:
+        return ip.ipv4_mapped  # ::ffff:127.0.0.1 is really 127.0.0.1
+    if ip in _IPV4_COMPATIBLE and int(ip) > 1:  # not :: or ::1, which are their own cases
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if any(ip in net for net in _NAT64):
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
 
 
 @dataclass(frozen=True)

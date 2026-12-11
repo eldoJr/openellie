@@ -448,7 +448,6 @@ class TelegramBot:
 
         if not self._policy.is_approved(user_id):
             self.allowlist.note_pending(user_id, sender.get("first_name"), sender.get("username"))
-            log.info("ignored message from unapproved user %d", user_id)
             return  # silent on purpose
 
         text = msg.get("text")

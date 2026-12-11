@@ -45,6 +45,31 @@ MAX_FILE_BYTES = 5_000_000  # largest file the program may create in its scratch
 MAX_OPEN_FILES = 64
 WATCH_INTERVAL_S = 0.02  # memory is polled this often (a cheap system call, not a process)
 PROC_PIDTASKINFO = 4
+# System settings Python reads while starting. Found by running Python under a deny-all
+# profile and reading the kernel's sandbox log. Everything else (host name, hardware model,
+# kernel and boot IDs) stays hidden, so a program cannot fingerprint the Mac.
+SYSCTLS = (
+    "hw.ephemeral_storage",
+    "hw.memsize",
+    "hw.ncpu",
+    "hw.pagesize_compat",
+    "kern.bootargs",
+    "kern.iossupportversion",
+    "kern.osproductversion",
+    "kern.osvariant_status",
+    "security.mac.lockdown_mode_state",
+)
+# Paths whose existence and size Python checks while starting (beyond the folders it may
+# read, and the parents of those). Other paths cannot even be checked for existence.
+EXTRA_METADATA = (
+    "/System/Cryptexes/OS",
+    "/System/Volumes/Data",
+    "/etc",
+    "/var",
+    "/private/etc/localtime",
+    "/private/var/db/timezone/zoneinfo",
+    "/usr/share/locale/en_US.UTF-8/LC_CTYPE",
+)
 DISK_CHECK_EVERY = 10  # check the scratch folder's size every 10th memory poll (about 0.2 s)
 
 
@@ -105,6 +130,26 @@ class _TaskInfo(ctypes.Structure):
             "threadnum",
             "numrunning",
             "priority",
+        )
+    ]
+
+
+class _RusageInfoV0(ctypes.Structure):
+    """macOS `struct rusage_info_v0` (from <sys/resource.h>), as filled by proc_pid_rusage."""
+
+    _fields_ = [("ri_uuid", ctypes.c_uint8 * 16)] + [
+        (name, ctypes.c_uint64)
+        for name in (
+            "ri_user_time",
+            "ri_system_time",
+            "ri_pkg_idle_wkups",
+            "ri_interrupt_wkups",
+            "ri_pageins",
+            "ri_wired_size",
+            "ri_resident_size",
+            "ri_phys_footprint",
+            "ri_proc_start_abstime",
+            "ri_proc_exit_abstime",
         )
     ]
 
@@ -189,22 +234,30 @@ class Sandbox:
         return sys.platform == "darwin" and Path(SANDBOX_EXEC).exists()
 
     def _profile(self, workdir: Path) -> str:
+        readable_dirs = [self._prefix, Path("/usr/lib"), Path("/System/Library")]
         readable = [
-            f"(subpath {_quote(self._prefix)})",  # the interpreter and its standard library
-            '(subpath "/usr/lib")',
-            '(subpath "/System/Library")',
+            *(f"(subpath {_quote(d)})" for d in readable_dirs),  # interpreter, stdlib, system libs
             '(subpath "/private/var/db/dyld")',
             '(literal "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld")',
             '(literal "/dev/urandom")',
             '(literal "/dev/random")',
             '(literal "/dev/null")',
         ]
+        # Existence checks only on the way down to the readable folders and the scratch
+        # folder, plus the few paths Python looks at while starting.
+        parents = {
+            str(parent)
+            for folder in (*readable_dirs, Path("/private/var/db/dyld"), workdir)
+            for parent in Path(folder).parents
+        }
+        metadata = " ".join(f"(literal {_quote(p)})" for p in sorted(parents | set(EXTRA_METADATA)))
+        sysctls = " ".join(f'(sysctl-name "{name}")' for name in SYSCTLS)
         rules = [
             "(version 1)",
             "(deny default)",
             f"(allow process-exec (literal {_quote(self._python)}))",
-            "(allow sysctl-read)",
-            "(allow file-read-metadata)",
+            f"(allow sysctl-read {sysctls})",
+            f"(allow file-read-metadata {metadata})",
             '(allow file-read-data (literal "/"))',
             f"(allow file-read* {' '.join(readable)})",
             f"(allow file-read* file-write* (subpath {_quote(workdir)}))",
@@ -341,15 +394,26 @@ class Sandbox:
 
     @staticmethod
     async def _rss_kb(pid: int) -> int:
-        """Resident memory of a process in KB, or 0 if it cannot be read."""
+        """Memory used by a process in KB, or 0 if it cannot be read.
+
+        The larger of resident memory and the "physical footprint". The footprint is what
+        macOS itself charges the process (it matches the `footprint` tool) and it includes
+        compressed memory, which resident size leaves out, so a program cannot slip under
+        the limit by letting macOS compress what it holds.
+        """
         info = _task_info()
         if info is None:
             return 0
-        libproc, struct = info
-        size = ctypes.sizeof(struct)
-        if libproc.proc_pidinfo(pid, PROC_PIDTASKINFO, 0, ctypes.byref(struct), size) != size:
-            return 0  # the process already exited
-        return int(struct.resident_size // 1024)
+        libproc, task = info
+        size = ctypes.sizeof(task)
+        resident = 0
+        if libproc.proc_pidinfo(pid, PROC_PIDTASKINFO, 0, ctypes.byref(task), size) == size:
+            resident = int(task.resident_size // 1024)
+        usage = _RusageInfoV0()
+        footprint = 0
+        if libproc.proc_pid_rusage(pid, 0, ctypes.byref(usage)) == 0:  # 0 = RUSAGE_INFO_V0
+            footprint = int(usage.ri_phys_footprint // 1024)
+        return max(resident, footprint)  # 0 if the process already exited
 
     async def selftest(self) -> bool:
         """Prove, with real attempts, that the sandbox does what we rely on. False if not."""

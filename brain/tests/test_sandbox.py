@@ -114,7 +114,7 @@ async def test_a_battery_of_attacks_all_fail(tmp_path):
     secret.write_text("top secret")
     target = tmp_path / "state" / "escaped.txt"
     attack = f"""
-import os, socket, subprocess, ctypes
+import os, socket, subprocess
 def blocked(fn):
     try:
         fn()

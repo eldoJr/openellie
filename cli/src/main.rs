@@ -181,6 +181,16 @@ fn http(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
         .map_err(|e| format!("http client: {e}"))
 }
 
+/// Client for the local brain only. It never uses a proxy: the request carries the local API
+/// token, and a proxy from HTTP_PROXY or ALL_PROXY would receive it in cleartext.
+fn brain_http(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("http client: {e}"))
+}
+
 fn keychain_entry(account: &str) -> Result<keyring_core::Entry, String> {
     // Idempotent for our purposes: set the store once per process.
     let store = apple_native_keyring_store::keychain::Store::new()
@@ -390,7 +400,7 @@ fn brain_request(
     let url = brain_url()?;
     let token = fs::read_to_string(state_dir()?.join("api_token"))
         .map_err(|_| "no API token yet. Start the brain once to create it.".to_string())?;
-    let mut req = http(Duration::from_secs(10))?
+    let mut req = brain_http(Duration::from_secs(10))?
         .request(method, format!("{url}{path}"))
         .bearer_auth(token.trim());
     if let Some(b) = body {
@@ -631,7 +641,7 @@ fn doctor() -> Result<(), String> {
     }
 
     match brain_url().and_then(|u| {
-        http(Duration::from_secs(3))?
+        brain_http(Duration::from_secs(3))?
             .get(format!("{u}/health"))
             .send()
             .map_err(|_| "unreachable".to_string())?
@@ -682,7 +692,7 @@ fn doctor() -> Result<(), String> {
 
 fn status() -> Result<(), String> {
     let url = brain_url()?;
-    let resp = http(Duration::from_secs(3))?
+    let resp = brain_http(Duration::from_secs(3))?
         .get(format!("{url}/health"))
         .send()
         .map_err(|_| format!("brain is not reachable at {url}. Start it with: cd brain && .venv/bin/openellie-brain"))?;
@@ -720,7 +730,7 @@ fn chat(message: &str) -> Result<(), String> {
     let token = fs::read_to_string(&token_path)
         .map_err(|_| "no API token yet. Start the brain once to create it.".to_string())?;
 
-    let resp = http(Duration::from_secs(120))?
+    let resp = brain_http(Duration::from_secs(120))?
         .post(format!("{url}/v1/chat"))
         .bearer_auth(token.trim())
         .json(&serde_json::json!({ "message": message }))

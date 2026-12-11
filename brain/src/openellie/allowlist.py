@@ -78,10 +78,11 @@ class Allowlist:
         with self._lock:
             if user_id in self._allowed:
                 return
+            # Keep the FIRST people to write, not the latest: otherwise a flood of strangers
+            # could push the owner off the list before they approve themselves.
+            if user_id not in self._pending and len(self._pending) >= MAX_PENDING:
+                return
             self._pending[user_id] = Pending(user_id, _clean(first_name), _clean(username))
-            self._pending.move_to_end(user_id)
-            while len(self._pending) > MAX_PENDING:
-                self._pending.popitem(last=False)
 
     def pending(self) -> list[dict]:
         with self._lock:

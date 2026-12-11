@@ -73,7 +73,7 @@ def make_run_python(confirm: Confirm = Confirm.ALWAYS) -> Tool:
         description=(
             "Run a short Python 3 program in a locked-down sandbox and get its printed output. "
             "The sandbox has no network, cannot see any of the user's files, and has only the "
-            "standard library (no pip packages). It stops after about 10 seconds. Use it for "
+            "standard library (no pip packages, and no ctypes or sqlite3). It stops after about 10 seconds. Use it for "
             "calculations, data wrangling, parsing text or JSON, dates, and checking logic that "
             "is hard to do by hand. Show results with print(). Use plain spaces, not tabs."
         ),

@@ -6,6 +6,7 @@ Everything the policy decides is written to the audit log.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
@@ -15,6 +16,8 @@ from datetime import date
 from .allowlist import Allowlist
 from .audit import AuditLog
 from .config import Settings
+
+log = logging.getLogger("openellie.policy")
 
 IGNORED_LOG_INTERVAL_S = (
     600  # log repeat strangers at most this often, so spam cannot flood the log
@@ -58,6 +61,8 @@ class Policy:
         if last is None or now - last > IGNORED_LOG_INTERVAL_S:
             self._ignored_logged[user_id] = now
             self._audit.record("ignored_unapproved", user_id=user_id)
+            # Same rate limit as the audit record, so a stranger cannot grow the log.
+            log.info("ignored message from unapproved user %d", user_id)
         return False
 
     def admit(self, user_id: int, text: str, *, heavy: bool = False) -> Decision:

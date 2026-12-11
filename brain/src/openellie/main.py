@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import uvicorn
@@ -124,14 +126,57 @@ def build_app():
     )
 
 
+LOG_FORMAT = "%(asctime)s %(name)s %(message)s"
+LOG_MAX_BYTES = 10_000_000
+LOG_BACKUPS = 3
+
+
+class PrivateRotatingFileHandler(RotatingFileHandler):
+    """Rotates like its parent, but every log file it creates is owner-only (0600).
+
+    The parent opens new files with the process umask, so a file recreated after rotation
+    could become readable by other users. Logs can hold user IDs and error details.
+    """
+
+    def _open(self):
+        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.fchmod(fd, 0o600)  # also tightens a file that already existed
+        return os.fdopen(fd, "a", encoding=self.encoding, errors=self.errors)
+
+
+def configure_logging(
+    path: Path | None, *, max_bytes: int = LOG_MAX_BYTES, backups: int = LOG_BACKUPS
+) -> logging.Handler:
+    """Log to the console, or to a file the brain rotates itself (set by the service).
+
+    The service sets OPENELLIE_LOG_FILE. Rotating here, rather than only when the service is
+    installed, keeps the log from growing for as long as the brain runs.
+    """
+    if path is None:
+        handler: logging.Handler = logging.StreamHandler()
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.chmod(0o700)
+        handler = PrivateRotatingFileHandler(
+            path, maxBytes=max_bytes, backupCount=backups, encoding="utf-8"
+        )
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    return handler
+
+
 def run() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    log_file = os.environ.get("OPENELLIE_LOG_FILE")
+    configure_logging(Path(log_file) if log_file else None)
     try:
         settings, app = build_app()
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")
+    # log_config=None: uvicorn's own lines go through the handler set up above.
+    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info", log_config=None)
 
 
 if __name__ == "__main__":

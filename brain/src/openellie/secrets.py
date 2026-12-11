@@ -28,6 +28,8 @@ def _keychain_get(service: str, account: str) -> str | None:
             text=True,
             timeout=10,
             check=False,
+            # Only what `security` needs to find the login keychain, none of our secrets.
+            env={"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "")},
         )
     except (OSError, subprocess.SubprocessError):
         return None

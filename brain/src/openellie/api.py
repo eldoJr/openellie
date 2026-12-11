@@ -24,6 +24,7 @@ from .config import Settings
 from .memory import Memory
 from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
+from .policy import Policy
 from .router import ModelRouter
 from .telegram import TelegramBot
 
@@ -33,6 +34,9 @@ log = logging.getLogger("openellie.api")
 # Chat history for the web UI lives under one reserved chat id. Telegram chat ids are
 # positive for private chats, so -1 cannot collide with them.
 WEB_CHAT_ID = -1
+WEB_USER_ID = -1  # the web UI's own quota, separate from any Telegram user
+# Requests are small JSON; refuse big bodies before they are read or parsed.
+MAX_BODY_BYTES = 64 * 1024
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -75,6 +79,9 @@ def create_app(
     ui_dir: Path | None = None,
 ) -> FastAPI:
     router = ModelRouter(nim, settings, audit) if nim else None
+    # The same per-minute and daily limits as Telegram, so the NVIDIA quota is protected
+    # on every path to the model.
+    web_policy = Policy(settings, allowlist, audit or AuditLog(None))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -113,6 +120,15 @@ def create_app(
         origin = request.headers.get("origin")
         if origin is not None and origin not in allowed_origins:
             return JSONResponse({"detail": "origin not allowed"}, status_code=403)
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            if "chunked" in request.headers.get("transfer-encoding", "").lower():
+                return JSONResponse({"detail": "length required"}, status_code=411)
+            try:
+                length = int(request.headers.get("content-length") or 0)
+            except ValueError:
+                return JSONResponse({"detail": "bad content length"}, status_code=400)
+            if length > MAX_BODY_BYTES:
+                return JSONResponse({"detail": "request too large"}, status_code=413)
         response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers[name] = value
@@ -146,6 +162,9 @@ def create_app(
             raise HTTPException(503, "No NVIDIA API key configured. Run: openellie onboard")
         if len(body.message) > settings.max_message_chars:
             raise HTTPException(413, "message too long")
+        decision = web_policy.admit(WEB_USER_ID, body.message)
+        if not decision.allowed:
+            raise HTTPException(429, decision.reply or "limit reached")
 
         history = memory.history(WEB_CHAT_ID, settings.history_messages, 12_000) if memory else []
         messages = [Message("system", SYSTEM_PROMPT), *history, Message("user", body.message)]

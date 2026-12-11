@@ -198,7 +198,7 @@ Then add `search_url = "http://127.0.0.1:8888"` to `~/.openellie/config.toml` an
 - The script pins the SearXNG version that was tested. Plain `http` is accepted only for a server on this machine; anything else must use `https`.
 - Some engines refuse automated queries at times (DuckDuckGo returned a CAPTCHA in testing). SearXNG simply uses the others, and Ellie mentions which ones did not answer.
 
-**The code sandbox (`run_python`).** The program runs in a fresh scratch folder under a macOS Seatbelt profile (`sandbox-exec`) that denies everything and allows only what Python needs to start. The kernel then refuses all network access (including DNS), any file outside the scratch folder (your home folder, the Keychain, `~/.openellie`), starting other programs, forking, and signalling other processes. Only the standard library is available: no pip packages, and not this service's own code. The environment is empty, so no keys or tokens. It stops at 10 seconds, 512 MB of memory (watched every 20 ms), 20 KB of output and 5 MB per file. One program runs at a time, and the scratch folder is deleted afterwards.
+**The code sandbox (`run_python`).** The program runs in a fresh scratch folder under a macOS Seatbelt profile (`sandbox-exec`) that denies everything and allows only what Python needs to start. The kernel then refuses all network access (including DNS), any file outside the scratch folder (your home folder, the Keychain, `~/.openellie`), starting other programs, forking, and signalling other processes. Only the standard library is available: no pip packages, not this service's own code, and not `ctypes` or `sqlite3`. The program also cannot see the Mac's host name or hardware details, or tell whether files outside its folder exist. The environment is empty, so no keys or tokens. It stops at 10 seconds, 512 MB of memory (watched every 20 ms), 20 KB of output and 5 MB per file. One program runs at a time, and the scratch folder is deleted afterwards.
 
 What you approve is exactly what runs. The code may only contain plain printable characters and newlines, because invisible or right-to-left control characters could make the code shown on screen differ from the code that executes. Code with such characters is refused before you are asked. At start-up the brain runs a **self-test** with real attacks (connect out, read a canary file, write outside) and leaves `run_python` off if any attack succeeds.
 
@@ -371,7 +371,7 @@ Use the web UI for what it is built for. Streamlit was mentioned as an option, b
 
 A laptop is not a server, so "always on" needs care.
 
-**Start at login (built).** `openellie service install` registers the brain, and SearXNG if it is installed, as macOS LaunchAgents. They start when you log in, restart within seconds if they crash, and write logs to `~/.openellie/logs` (owner-only, rotated at install when over 10 MB).
+**Start at login (built).** `openellie service install` registers the brain, and SearXNG if it is installed, as macOS LaunchAgents. They start when you log in, restart within seconds if they crash, and write logs to `~/.openellie/logs` (owner-only, rotated at install when over 10 MB). Under the service the brain writes `brain.log` itself and rotates it at 10 MB, keeping three old copies; launchd's own capture (`brain.stdout.log`) only gets start-up errors and crashes. Run `openellie service install` again after updating, so the service picks this up.
 
 ```bash
 # stop the brain running in your terminal first (Ctrl+C): install refuses while the port is busy

@@ -173,7 +173,14 @@ fn configured_search_url(state: &Path) -> Option<String> {
 // ---------- agent definitions ----------
 
 pub fn brain_agent(prefix: &str, repo: &Path, state: &Path) -> Agent {
-    let mut env = vec![("PATH".to_string(), SERVICE_PATH.to_string())];
+    let mut env = vec![
+        ("PATH".to_string(), SERVICE_PATH.to_string()),
+        // The brain writes and rotates this log itself, so it cannot grow without limit.
+        (
+            "OPENELLIE_LOG_FILE".to_string(),
+            state.join("logs/brain.log").to_string_lossy().into(),
+        ),
+    ];
     if let Ok(home) = std::env::var("OPENELLIE_HOME") {
         env.push(("OPENELLIE_HOME".into(), home));
     }
@@ -186,7 +193,8 @@ pub fn brain_agent(prefix: &str, repo: &Path, state: &Path) -> Agent {
         ],
         working_dir: repo.join("brain"),
         env,
-        log: state.join("logs/brain.log"),
+        // launchd's own capture: only start-up errors and crashes land here.
+        log: state.join("logs/brain.stdout.log"),
     }
 }
 
@@ -564,8 +572,12 @@ mod tests {
             vec!["/r/brain/.venv/bin/openellie-brain".to_string()]
         );
         assert_eq!(agent.working_dir, PathBuf::from("/r/brain"));
-        assert_eq!(agent.log, PathBuf::from("/s/logs/brain.log"));
+        assert_eq!(agent.log, PathBuf::from("/s/logs/brain.stdout.log"));
         assert_eq!(agent.env[0], ("PATH".to_string(), SERVICE_PATH.to_string()));
+        assert!(agent.env.contains(&(
+            "OPENELLIE_LOG_FILE".to_string(),
+            "/s/logs/brain.log".to_string()
+        )));
     }
 
     #[test]
