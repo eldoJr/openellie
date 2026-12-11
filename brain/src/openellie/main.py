@@ -127,6 +127,9 @@ def build_app():
 
 
 LOG_FORMAT = "%(asctime)s %(name)s %(message)s"
+# Written when the brain cannot start because of config.toml, so `openellie service status`
+# can say why. Removed again on the next good start.
+ERROR_NOTE = "brain-error.txt"
 LOG_MAX_BYTES = 10_000_000
 LOG_BACKUPS = 3
 
@@ -167,14 +170,39 @@ def configure_logging(
     return handler
 
 
-def run() -> None:
+def _write_error_note(message: str) -> None:
+    state = ensure_state_dir(state_dir())
+    fd = os.open(state / ERROR_NOTE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(message + "\n")
+
+
+def run(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    if "--check-config" in argv:
+        # Used by `openellie service install` and `restart` before starting anything.
+        try:
+            load_settings()
+        except ConfigError as exc:
+            print(f"config error: {exc}", file=sys.stderr)
+            raise SystemExit(2) from None
+        print("config ok")
+        return
+
     log_file = os.environ.get("OPENELLIE_LOG_FILE")
     configure_logging(Path(log_file) if log_file else None)
     try:
         settings, app = build_app()
     except ConfigError as exc:
-        print(f"config error: {exc}", file=sys.stderr)
-        raise SystemExit(2) from None
+        message = f"config error: {exc}"
+        print(message, file=sys.stderr)
+        log.error("%s. Fix config.toml, then run: openellie service restart", message)
+        _write_error_note(message)
+        # Under the service, stop with exit code 0. launchd restarts the brain only after a
+        # failure, so this stops it once instead of retrying the same bad file every 30 s.
+        # In a terminal, fail with code 2 as usual.
+        raise SystemExit(0 if os.environ.get("OPENELLIE_SERVICE") == "1" else 2) from None
+    (state_dir() / ERROR_NOTE).unlink(missing_ok=True)
     # log_config=None: uvicorn's own lines go through the handler set up above.
     uvicorn.run(app, host=settings.host, port=settings.port, log_level="info", log_config=None)
 

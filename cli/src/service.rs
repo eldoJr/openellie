@@ -2,7 +2,8 @@
 //! so they start at login and come back after a crash.
 //!
 //! What this touches, and nothing else:
-//! - `~/Library/LaunchAgents/ai.openellie.brain.plist` and `ai.openellie.searxng.plist`
+//! - `~/Library/LaunchAgents/ai.openellie.brain.plist`, `ai.openellie.searxng.plist` and
+//!   `ai.openellie.awake.plist` (keeps the Mac from sleeping while it is on power)
 //! - log files in `~/.openellie/logs`
 //!
 //! Secrets are not put in the plist files. The brain reads its keys from the Keychain.
@@ -18,13 +19,22 @@ const LAUNCHCTL: &str = "/bin/launchctl";
 const DEFAULT_PREFIX: &str = "ai.openellie";
 const SERVICE_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 const ROTATE_BYTES: u64 = 10_000_000;
+const SERVICES: [&str; 3] = ["brain", "searxng", "awake"];
+/// Written by the brain when config.toml stops it from starting (see brain/main.py).
+const ERROR_NOTE: &str = "brain-error.txt";
 
 pub enum Action {
-    Install { repo: Option<PathBuf> },
+    Install {
+        repo: Option<PathBuf>,
+        keep_awake: bool,
+    },
     Uninstall,
     Status,
     Restart,
-    Logs { lines: usize, searxng: bool },
+    Logs {
+        lines: usize,
+        searxng: bool,
+    },
 }
 
 /// One LaunchAgent definition.
@@ -180,6 +190,9 @@ pub fn brain_agent(prefix: &str, repo: &Path, state: &Path) -> Agent {
             "OPENELLIE_LOG_FILE".to_string(),
             state.join("logs/brain.log").to_string_lossy().into(),
         ),
+        // Tells the brain it runs under launchd: on a bad config.toml it stops once instead
+        // of failing, so launchd does not restart it every 30 seconds.
+        ("OPENELLIE_SERVICE".to_string(), "1".to_string()),
     ];
     if let Ok(home) = std::env::var("OPENELLIE_HOME") {
         env.push(("OPENELLIE_HOME".into(), home));
@@ -223,6 +236,64 @@ pub fn searxng_agent(prefix: &str, state: &Path) -> Option<Agent> {
         ],
         log: state.join("logs/searxng.log"),
     })
+}
+
+/// `caffeinate -s` holds a "prevent system sleep" assertion for as long as it runs. macOS
+/// honours it only on mains power, so on battery the Mac sleeps as usual. Closing the lid
+/// still sleeps the Mac unless an external display is connected (clamshell mode).
+pub fn awake_agent(prefix: &str, state: &Path) -> Agent {
+    Agent {
+        label: format!("{prefix}.awake"),
+        program: vec!["/usr/bin/caffeinate".into(), "-s".into()],
+        working_dir: PathBuf::from("/"),
+        env: vec![("PATH".into(), SERVICE_PATH.into())],
+        log: state.join("logs/awake.log"),
+    }
+}
+
+/// Run `openellie-brain --check-config`. Err holds the reason, ready to show.
+fn check_config(brain_program: &str, state: &Path) -> Result<(), String> {
+    let out = Command::new(brain_program)
+        .arg("--check-config")
+        .output()
+        .map_err(|e| format!("could not run {brain_program}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let reason = String::from_utf8_lossy(&out.stderr);
+    let reason = reason.lines().last().unwrap_or("unknown problem").trim();
+    Err(format!(
+        "{reason}\nNothing was started or restarted. Fix {} and run this again.",
+        state.join("config.toml").display()
+    ))
+}
+
+/// The brain program recorded in an installed plist, if any.
+fn installed_program(label: &str) -> Result<Option<String>, String> {
+    let path = plist_path(label)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let out = Command::new("/usr/bin/plutil")
+        .args(["-extract", "ProgramArguments.0", "raw", "-o", "-"])
+        .arg(&path)
+        .output()
+        .map_err(|e| format!("plutil: {e}"))?;
+    Ok(out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()))
+}
+
+fn error_note(state: &Path) -> Option<String> {
+    let text = fs::read_to_string(state.join(ERROR_NOTE)).ok()?;
+    let line: String = text
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(300)
+        .collect();
+    (!line.is_empty()).then_some(line)
 }
 
 // ---------- launchctl ----------
@@ -370,10 +441,10 @@ pub fn run(action: Action) -> Result<(), String> {
     let prefix = label_prefix()?;
     let state = super::ensure_state_dir()?;
     match action {
-        Action::Install { repo } => install(&prefix, &state, repo),
+        Action::Install { repo, keep_awake } => install(&prefix, &state, repo, keep_awake),
         Action::Uninstall => uninstall(&prefix, &state),
         Action::Status => status(&prefix, &state),
-        Action::Restart => restart(&prefix),
+        Action::Restart => restart(&prefix, &state),
         Action::Logs { lines, searxng } => {
             let name = if searxng { "searxng" } else { "brain" };
             println!("{}", tail(&state.join(format!("logs/{name}.log")), lines)?);
@@ -382,11 +453,24 @@ pub fn run(action: Action) -> Result<(), String> {
     }
 }
 
-fn install(prefix: &str, state: &Path, repo: Option<PathBuf>) -> Result<(), String> {
+fn install(
+    prefix: &str,
+    state: &Path,
+    repo: Option<PathBuf>,
+    keep_awake: bool,
+) -> Result<(), String> {
     let repo = find_repo(repo)?;
     let domain = domain()?;
-    let mut agents = vec![brain_agent(prefix, &repo, state)];
+    let brain = brain_agent(prefix, &repo, state);
+    // Before touching anything: a bad config.toml must not take down a working install.
+    check_config(&brain.program[0], state)?;
+    let mut agents = vec![brain];
     agents.extend(searxng_agent(prefix, state));
+    if keep_awake {
+        agents.push(awake_agent(prefix, state));
+    } else {
+        remove(&domain, &format!("{prefix}.awake"))?; // turn off an earlier keep-awake
+    }
 
     // Replace any earlier install of ours first, so the port check below is meaningful.
     for agent in &agents {
@@ -411,7 +495,7 @@ fn install(prefix: &str, state: &Path, repo: Option<PathBuf>) -> Result<(), Stri
         }
         println!("Installed and started {} ({})", agent.label, path.display());
     }
-    if agents.len() == 1 {
+    if !agents.iter().any(|a| a.label.ends_with(".searxng")) {
         println!(
             "SearXNG is not installed, so web search is not set up. See: scripts/searxng.sh install"
         );
@@ -422,24 +506,36 @@ fn install(prefix: &str, state: &Path, repo: Option<PathBuf>) -> Result<(), Stri
         );
     }
     println!("\nThey now start at login and restart if they crash.");
+    if keep_awake {
+        println!(
+            "The Mac now stays awake while on power (not on battery, and not with the lid closed \
+             unless an external display is connected). Turn this off with: \
+             openellie service install --no-keep-awake"
+        );
+    }
     println!("Check:   openellie service status");
     println!("Logs:    openellie service logs");
     println!("Remove:  openellie service uninstall");
     Ok(())
 }
 
+/// Stop a service and delete its plist. True if there was anything to remove.
+fn remove(domain: &str, label: &str) -> Result<bool, String> {
+    let was_running = stop(domain, label)?;
+    let path = plist_path(label)?;
+    let existed = path.exists();
+    if existed {
+        fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+    }
+    Ok(was_running || existed)
+}
+
 fn uninstall(prefix: &str, state: &Path) -> Result<(), String> {
     let domain = domain()?;
     let mut removed = 0;
-    for name in ["brain", "searxng"] {
+    for name in SERVICES {
         let label = format!("{prefix}.{name}");
-        let was_running = stop(&domain, &label)?;
-        let path = plist_path(&label)?;
-        let existed = path.exists();
-        if existed {
-            fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
-        }
-        if was_running || existed {
+        if remove(&domain, &label)? {
             println!("Removed {label}");
             removed += 1;
         }
@@ -454,7 +550,7 @@ fn uninstall(prefix: &str, state: &Path) -> Result<(), String> {
 
 fn status(prefix: &str, state: &Path) -> Result<(), String> {
     let domain = domain()?;
-    for name in ["brain", "searxng"] {
+    for name in SERVICES {
         let label = format!("{prefix}.{name}");
         let installed = plist_path(&label)?.exists();
         let line = match loaded(&domain, &label)? {
@@ -470,16 +566,29 @@ fn status(prefix: &str, state: &Path) -> Result<(), String> {
             None if installed => "installed but not loaded. Try: openellie service install".into(),
             None => "not installed".into(),
         };
-        println!("{name:<8} {line}");
+        let note = match name {
+            "awake" if installed => "  (keeps the Mac awake while on power)",
+            _ => "",
+        };
+        println!("{name:<8} {line}{note}");
+    }
+    if let Some(problem) = error_note(state) {
+        println!(
+            "\nThe brain stopped: {problem}\nFix {} and run: openellie service restart",
+            state.join("config.toml").display()
+        );
     }
     println!("logs     {}", state.join("logs").display());
     Ok(())
 }
 
-fn restart(prefix: &str) -> Result<(), String> {
+fn restart(prefix: &str, state: &Path) -> Result<(), String> {
     let domain = domain()?;
+    if let Some(program) = installed_program(&format!("{prefix}.brain"))? {
+        check_config(&program, state)?; // keep the running brain if the new config is broken
+    }
     let mut any = false;
-    for name in ["brain", "searxng"] {
+    for name in SERVICES {
         let label = format!("{prefix}.{name}");
         if loaded(&domain, &label)?.is_some() {
             let (ok, text) = launchctl(&["kickstart", "-k", &format!("{domain}/{label}")])?;
@@ -662,6 +771,75 @@ mod tests {
         write_private_log(&path).unwrap();
         assert!(path.with_extension("log.1").exists());
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keep_awake_agent_runs_caffeinate_on_power_only() {
+        let agent = awake_agent("ai.openellie", Path::new("/s"));
+        assert_eq!(agent.label, "ai.openellie.awake");
+        assert_eq!(
+            agent.program,
+            vec!["/usr/bin/caffeinate".to_string(), "-s".to_string()]
+        );
+        let text = plist(&agent);
+        assert!(text.contains("<string>/usr/bin/caffeinate</string>"));
+        assert!(text.contains("<string>-s</string>"));
+        let dir = std::env::temp_dir().join(format!("oe-awake-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        write_plist(&dir.join("a.plist"), &text).unwrap(); // passes plutil -lint
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_brain_is_told_it_runs_as_a_service() {
+        let agent = brain_agent("p", Path::new("/r"), Path::new("/s"));
+        assert!(
+            agent
+                .env
+                .contains(&("OPENELLIE_SERVICE".to_string(), "1".to_string()))
+        );
+    }
+
+    fn fake_brain(dir: &Path, exit: i32, stderr: &str) -> String {
+        let path = dir.join(format!("brain-{exit}"));
+        fs::write(
+            &path,
+            format!("#!/bin/sh\n[ \"$1\" = --check-config ] || exit 9\necho '{stderr}' >&2\nexit {exit}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into()
+    }
+
+    #[test]
+    fn config_check_passes_and_fails_with_the_reason() {
+        let dir = std::env::temp_dir().join(format!("oe-check-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(check_config(&fake_brain(&dir, 0, ""), &dir).is_ok());
+        let err = check_config(
+            &fake_brain(&dir, 2, "config error: Unknown config keys: ['portt']"),
+            &dir,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("config error: Unknown config keys"));
+        assert!(err.contains("Nothing was started or restarted"));
+        assert!(check_config(&dir.join("missing").to_string_lossy(), &dir).is_err());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn error_note_is_read_safely() {
+        let dir = std::env::temp_dir().join(format!("oe-note-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(error_note(&dir), None);
+        fs::write(dir.join(ERROR_NOTE), "config error: bad\x1b[31m value\n").unwrap();
+        assert_eq!(
+            error_note(&dir).as_deref(),
+            Some("config error: bad[31m value")
+        );
+        fs::write(dir.join(ERROR_NOTE), "   \n").unwrap();
+        assert_eq!(error_note(&dir), None);
         fs::remove_dir_all(&dir).ok();
     }
 }

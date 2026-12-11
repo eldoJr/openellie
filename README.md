@@ -376,6 +376,7 @@ A laptop is not a server, so "always on" needs care.
 ```bash
 # stop the brain running in your terminal first (Ctrl+C): install refuses while the port is busy
 openellie service install     # run inside the openellie folder, or pass --repo <path>
+                              # --no-keep-awake: let the Mac sleep as usual
 openellie service status      # running, pid, last exit code
 openellie service logs        # end of the brain log (--searxng for the search log, -n 200 for more)
 openellie service restart     # after changing config.toml
@@ -384,7 +385,8 @@ openellie service uninstall   # stop and remove; logs are kept
 
 The service files (`~/Library/LaunchAgents/ai.openellie.brain.plist` and `ai.openellie.searxng.plist`) hold paths only, no secrets: the brain reads its keys from the Keychain. They point at this folder, so run `install` again if you move it. `telegram_enabled = false` in `config.toml` runs the brain without the bot.
 
-- **Sleep:** the assistant is offline when the Mac sleeps, is shut down, or has the lid closed without power and a display. Use `caffeinate` or Energy settings to prevent sleep while on power. Not automated yet.
+- **Sleep (built):** `service install` also adds a third agent, `ai.openellie.awake`, which runs macOS's `caffeinate -s`. While the Mac is on power it does not go to sleep; on battery it sleeps as usual. Closing the lid still sleeps the Mac unless an external display is connected (clamshell mode). Turn it off with `openellie service install --no-keep-awake`.
+- **A broken `config.toml` (built):** `service install` and `service restart` check the config first and refuse to start a broken one, so a typo does not take down a working brain. If the brain finds a broken config on its own (after a crash or at login), it stops once instead of restarting every 30 seconds, and `openellie service status` shows the reason. Check a config by hand with `brain/.venv/bin/openellie-brain --check-config`. Wrong value types and TOML syntax errors are reported the same way.
 - **Offline gaps:** Telegram holds undelivered messages for a limited time, and the bot picks them up when it reconnects. Replies can be late after a long sleep.
 - **Network changes:** the bot reconnects after Wi-Fi changes, which long polling handles on its own.
 - **Disk encryption:** turn on FileVault, since conversations and the keychain live on the laptop.

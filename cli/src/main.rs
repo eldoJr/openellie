@@ -85,6 +85,9 @@ enum ServiceCommand {
         /// The openellie folder (default: the one you are in)
         #[arg(long)]
         repo: Option<PathBuf>,
+        /// Do not keep the Mac awake while it is on power
+        #[arg(long)]
+        no_keep_awake: bool,
     },
     /// Stop and remove the background services
     Uninstall,
@@ -116,7 +119,13 @@ fn main() -> ExitCode {
         Command::Audit { limit } => audit(limit),
         Command::Doctor => doctor(),
         Command::Service { action } => service::run(match action {
-            ServiceCommand::Install { repo } => service::Action::Install { repo },
+            ServiceCommand::Install {
+                repo,
+                no_keep_awake,
+            } => service::Action::Install {
+                repo,
+                keep_awake: !no_keep_awake,
+            },
             ServiceCommand::Uninstall => service::Action::Uninstall,
             ServiceCommand::Status => service::Action::Status,
             ServiceCommand::Restart => service::Action::Restart,

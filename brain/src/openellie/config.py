@@ -113,16 +113,38 @@ class Settings:
             raise ConfigError("port must be between 1 and 65535")
 
 
+def _check_type(key: str, value: object) -> None:
+    """Each setting must have the type of its default, so a typo like port = "88" fails
+    here with a clear message instead of crashing the brain later."""
+    if key == "allowed_origins":
+        if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+            raise ConfigError("allowed_origins must be a list of strings")
+        return
+    expected = type(Settings.__dataclass_fields__[key].default)
+    ok = isinstance(value, expected)
+    if expected is int and isinstance(value, bool):
+        ok = False  # TOML true/false must not pass as a number
+    if expected is float and isinstance(value, int) and not isinstance(value, bool):
+        ok = True  # 10 is fine where 10.0 is expected
+    if not ok:
+        raise ConfigError(f"{key} must be a {expected.__name__}, not {type(value).__name__}")
+
+
 def load_settings(path: Path | None = None) -> Settings:
     path = path or state_dir() / "config.toml"
     data: dict = {}
     if path.exists():
-        with path.open("rb") as fh:
-            data = tomllib.load(fh)
+        try:
+            with path.open("rb") as fh:
+                data = tomllib.load(fh)
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigError(f"config.toml is not valid TOML: {exc}") from None
     known = set(Settings.__dataclass_fields__)
     unknown = set(data) - known
     if unknown:
         raise ConfigError(f"Unknown config keys: {sorted(unknown)}")
+    for key, value in data.items():
+        _check_type(key, value)
     if "allowed_origins" in data:
         data["allowed_origins"] = tuple(data["allowed_origins"])
     settings = Settings(**data)
