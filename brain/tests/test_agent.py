@@ -359,3 +359,117 @@ def test_result_type_is_immutable_enough():
     with pytest.raises(AttributeError):
         result.text = "y"  # type: ignore[misc]
     assert issubclass(ToolError, Exception)
+
+
+# ----- claims of actions that never ran -----
+
+FALSE_DONE = "Done. I've created todo.txt with your task, so it is ready whenever you need it."
+
+
+def pieces(s, size=7):
+    """Stream text the way the model does: in small pieces."""
+    return [TextDelta(s[i : i + size]) for i in range(0, len(s), size)]
+
+
+async def test_a_claimed_action_without_a_tool_call_is_dropped_and_retried(tmp_path):
+    from openellie.agent import CLAIM_NOTE
+
+    router = ScriptedRouter(
+        pieces(FALSE_DONE),
+        [call("write_file", {"path": "todo.txt", "content": "call mum"})],
+        text("Saved todo.txt."),
+    )
+    agent, audit = build(router)
+    out, reply = await run(agent, make_ctx(tmp_path), Confirmations(True), "save todo.txt")
+    assert out == "Saved todo.txt."  # the false claim never reached the user
+    assert reply.false_claims == 1 and reply.tool_calls == 1
+    retry = router.calls[1]["messages"]
+    assert retry[-2].content == FALSE_DONE and retry[-1].content == CLAIM_NOTE
+    assert (tmp_path / "ws" / "todo.txt").read_text() == "call mum"
+    assert any(e["kind"] == "false_claim" for e in audit.recent(10))
+
+
+async def test_a_second_false_claim_gets_an_honest_answer(tmp_path):
+    from openellie.agent import NOT_DONE
+
+    router = ScriptedRouter(pieces(FALSE_DONE), pieces("All set! I've saved it for you now."))
+    agent, _ = build(router)
+    out, reply = await run(agent, make_ctx(tmp_path), Confirmations())
+    assert out == NOT_DONE and reply.false_claims == 2
+
+
+async def test_a_claim_followed_by_a_real_tool_call_is_kept(tmp_path):
+    router = ScriptedRouter(
+        pieces("I've saved your note in the workspace now, one moment please.")
+        + [call("write_file", {"path": "n.txt", "content": "x"})],
+        text(" Done."),
+    )
+    agent, _ = build(router)
+    out, reply = await run(agent, make_ctx(tmp_path), Confirmations(True))
+    assert out.startswith("I've saved your note") and out.endswith("Done.")
+    assert reply.false_claims == 0 and (tmp_path / "ws" / "n.txt").exists()
+
+
+async def test_after_a_real_tool_ran_claims_are_not_checked(tmp_path):
+    router = ScriptedRouter(
+        [call("calculate", {"expression": "2+2"})], pieces("Done. I've worked it out: 4.")
+    )
+    agent, _ = build(router)
+    out, reply = await run(agent, make_ctx(tmp_path), Confirmations())
+    assert out == "Done. I've worked it out: 4." and reply.false_claims == 0
+    assert len(router.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Lima is the capital of Peru. It sits on the Pacific coast and is the largest city.",
+        "Yes, I created groceries.txt earlier, when you asked for the shopping list.",
+        "Sure! Do you want me to save that to a file in the workspace for you?",
+        "Hi!",
+    ],
+)
+async def test_ordinary_answers_stream_unchanged(tmp_path, answer):
+    router = ScriptedRouter(pieces(answer))
+    agent, _ = build(router)
+    out, reply = await run(agent, make_ctx(tmp_path), Confirmations())
+    assert out == answer and reply.false_claims == 0 and len(router.calls) == 1
+
+
+async def test_only_the_opening_is_held_back(tmp_path):
+    long = "Lima is the capital of Peru, on the coast. " + "More detail follows here. " * 20
+    router = ScriptedRouter(pieces(long))
+    agent, _ = build(router)
+    reply = agent.run([Message("user", "q")], make_ctx(tmp_path), Confirmations())
+    chunks = [d async for d in reply]
+    assert "".join(chunks) == long
+    assert len(chunks[0]) < 100 and len(chunks) > 10  # the rest streams piece by piece
+
+
+@pytest.mark.parametrize(
+    ("text_", "expected"),
+    [
+        ("Done. The file todo1.txt has been saved with the task.", True),
+        ("Sure! I\u2019ve added milk to the list.", True),
+        ("I set a reminder for 5pm.", True),
+        ("I can save that for you if you want.", False),
+        ("Sorry, I could not save it.", False),
+        ("I have not done that.", False),
+    ],
+)
+def test_claim_detection(text_, expected):
+    from openellie.agent import claims_action
+
+    assert claims_action(text_) is expected
+
+
+async def test_after_one_false_claim_earlier_is_no_excuse(tmp_path):
+    from openellie.agent import NOT_DONE
+
+    router = ScriptedRouter(
+        pieces(FALSE_DONE),
+        pieces("Both files are already saved from the earlier requests, so nothing to do."),
+    )
+    agent, _ = build(router)
+    out, reply = await run(agent, make_ctx(tmp_path), Confirmations())
+    assert out == NOT_DONE and reply.false_claims == 2

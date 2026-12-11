@@ -40,6 +40,67 @@ DENIED = (
     "The user did not approve this action, so it was NOT done. Do not try it again. "
     "Tell the user you did not do it."
 )
+# ----- catching claims of actions that never ran -----
+# The model sometimes answers "Done, I've saved it" without calling any tool, copying the
+# shape of earlier replies in the conversation. In a request where no tool has run, the
+# start of the reply (a sentence or so) is held back. If that sentence
+# claims a finished action and the model then ends without a tool call, the reply is
+# dropped and the model is asked again, once. A second false claim gets a plain statement
+# that nothing was done.
+_ACTION_VERBS = (
+    r"saved|created|written|wrote|set|scheduled|added|updated|deleted|removed|"
+    r"cancell?ed|ran|run|executed|stored|remembered|noted|overwritten|sent|fetched|"
+    r"downloaded|searched|made"
+)
+_CLAIM = re.compile(
+    r"^\W*(?:done|all set|saved|created|written)\b"
+    rf"|\bi(?:'ve|\u2019ve| have)?\s+(?:just\s+|now\s+|successfully\s+|already\s+|also\s+)*"
+    rf"(?:{_ACTION_VERBS})\b"
+    rf"|\b(?:has|have)\s+(?:already\s+|also\s+)?been\s+(?:successfully\s+)?(?:{_ACTION_VERBS})\b"
+    rf"|\balready\s+(?:been\s+)?(?:{_ACTION_VERBS})\b",
+    re.IGNORECASE,
+)
+# "I created it earlier" answers a question about the past: not a claim about this request.
+_ABOUT_THE_PAST = re.compile(
+    r"\b(?:earlier|previously|before|last time|yesterday|in our last)\b", re.IGNORECASE
+)
+_SENTENCE_END = re.compile(r"[.!?\n](?:\s|$)")
+CLAIM_PREFIX_CHARS = 200
+CLAIM_MIN_CHARS = 60
+CLAIM_NOTE = (
+    "(Automatic check, not from the user: no tool ran in this request, so nothing you "
+    "described has actually been done. Earlier replies in this conversation are not proof "
+    "that a file, note or task exists. If the user asked you to do something, call the "
+    "right tool now. If you are not sure whether it exists, check with a tool. Otherwise "
+    "answer without claiming that anything was done.)"
+)
+NOT_DONE = (
+    "I have not done that: I did not actually run the tool for it, so nothing changed. "
+    "Ask me again and I will do it properly."
+)
+
+
+def claims_action(text: str, *, strict: bool = False) -> bool:
+    """True if the opening of a reply says an action was carried out.
+
+    Normally "I created it earlier" is allowed, as an answer about the past. `strict` is
+    used after the model was already caught once: then "earlier" is no excuse."""
+    head = text[:CLAIM_PREFIX_CHARS]
+    if not _CLAIM.search(head):
+        return False
+    return strict or not _ABOUT_THE_PAST.search(head)
+
+
+def _opening_complete(text: str) -> bool:
+    """Enough of the reply to judge: a sentence end after the first few words ("Sure!
+    I've saved it." must be read past "Sure!"), or the length cap."""
+    if len(text) >= CLAIM_PREFIX_CHARS:
+        return True
+    return (
+        bool(_SENTENCE_END.search(text, CLAIM_MIN_CHARS)) if len(text) > CLAIM_MIN_CHARS else False
+    )
+
+
 _RESULT_TAG = re.compile(r"<(/?)\s*tool_result", re.IGNORECASE)
 
 # What the user approves must be what runs, so approval text is never cut. An action whose
@@ -231,6 +292,7 @@ class AgentRun:
         self.model: str | None = None
         self.fell_back_from: str | None = None
         self.tool_calls = 0
+        self.false_claims = 0  # replies dropped for claiming an action no tool performed
         # True once a tool in this run returned outside content (not counting taint that
         # the request started with).
         self.read_untrusted = False
@@ -252,15 +314,43 @@ class AgentRun:
             )
             text_parts: list[str] = []
             calls: tuple[ToolCall, ...] = ()
+            # Only while no tool has run: after a real tool call, "I saved it" can be true.
+            checking = self.tool_calls == 0 and not last_step
+            held: list[str] = []
+            claim: bool | None = None if checking else False  # None: opening not seen yet
             async for event in turn:
                 # Known from the first event on, so the caller can mention a fallback in time.
                 self.model = turn.model or self.model
                 self.fell_back_from = self.fell_back_from or turn.fell_back_from
                 if isinstance(event, TextDelta):
                     text_parts.append(event.text)
-                    yield event.text
+                    if claim is False:
+                        yield event.text
+                        continue
+                    held.append(event.text)
+                    if claim is None and _opening_complete("".join(held)):
+                        claim = claims_action("".join(held), strict=self.false_claims > 0)
+                        if not claim:
+                            yield "".join(held)
+                            held = []
                 elif isinstance(event, ToolCalls):
                     calls = event.calls
+            if claim is None:  # the whole step was shorter than one sentence
+                claim = claims_action("".join(held), strict=self.false_claims > 0)
+                if not claim and held:
+                    yield "".join(held)
+                    held = []
+            if claim and not calls:
+                self.false_claims += 1
+                agent.audit.record("false_claim", retried=self.false_claims == 1)
+                if self.false_claims == 1:
+                    self._messages.append(Message("assistant", "".join(text_parts)))
+                    self._messages.append(Message("user", CLAIM_NOTE))
+                    continue
+                yield NOT_DONE
+                return
+            if held:  # it described the action, then really called the tool
+                yield "".join(held)
             if not calls or last_step:
                 return
 

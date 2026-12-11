@@ -138,6 +138,12 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - Live results with the real model: dentist name, sister's visit and "when is my sister coming" answered from recall; "capital of Peru" recalled nothing and was answered normally.
 - "Am I allergic to anything?" recalled the penicillin fact but the model first answered that it wasn't sure. The background header said to "ignore them if they do not fit". Rewording it to "treat what the user said there as facts about them... if one answers the question, use it and answer plainly" fixed it: the model answered "you mentioned being allergic to penicillin". Dentist and the Peru control still answered correctly.
 
+## False action claims (live checks, 2026-12-11)
+- Found while testing web approvals: after one real "Done, I've created groceries.txt" in the history, the Fast model answered the next file request with "Done. I've created todo.txt" without calling any tool. 3 of 3 runs, nothing written. Telegram has the same risk.
+- Did not help: a stricter rule in `TOOLS_PROMPT` (3/3 still false), or marking tool use inside the stored history (the model copied the marker too).
+- Fix in `agent.py`: while no tool has run in a request, the opening of the reply (60 to 200 characters) is held back. If it claims a finished action and the model ends without a tool call, the reply is dropped and the model is asked again with a note that nothing was done. A second false claim (now with "earlier" no longer accepted) is replaced by a plain "I have not done that". Logged as `false_claim` in the audit log.
+- First version: all 3 claims caught, but 2 retries said "both files were already saved earlier" (also false). After the stricter retry: 3 of 3 runs asked for approval properly.
+
 ## Topics to study
 
 **Telegram**

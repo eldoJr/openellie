@@ -171,6 +171,8 @@ Ellie can use tools, not just talk. In Telegram you ask in plain words, and she 
 
 **Caution carries over briefly.** After Ellie reads outside content, the next few requests also ask before acting, for as long as that exchange is in her recent history (the last 20 messages). `/reset` ends it at once.
 
+**No claiming without doing.** If Ellie says she saved, created or ran something in a request where no tool ran, the brain drops that reply before you see it and asks the model again. If it happens twice, you get a plain "I have not done that" instead.
+
 **Link previews are off** on every message Ellie sends, so Telegram's servers never open a link that appears in a reply or an approval prompt.
 
 **Approvals** appear as a Telegram message with Approve and Cancel buttons, showing the exact action. Tapping a button can only approve or cancel what was shown. It cannot change it, because the action is stored on the server and the button carries only a random one-time code. Requests expire after two minutes, only you can answer, and `/cancel` declines whatever is waiting.
