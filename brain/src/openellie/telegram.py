@@ -41,6 +41,7 @@ from .router import ModelRouter
 from .sandbox import Sandbox
 from .tools import ToolContext, default_registry
 from .tools.files import ensure_workspace
+from .tools.recall import recall_block
 from .tools.reminders import ReminderStore
 from .tools.search import SearchClient
 from .tools.web import SafeFetcher
@@ -779,6 +780,14 @@ class TelegramBot:
             chat_id, self._settings.history_messages, MAX_HISTORY_CHARS
         )
         system = self._persona.system_prompt() + self.memory.notes_prompt(user_id)
+        if self._settings.auto_recall and text and not forwarded:
+            hits = self.memory.recall(
+                chat_id,
+                text,
+                skip_recent=self._settings.history_messages,
+                limit=self._settings.recall_max,
+            )
+            system += recall_block(hits, datetime.now().astimezone().tzinfo)
         if attachment is None:
             user_turn = Message("user", forwarded_turn(text) if forwarded else text)
         else:

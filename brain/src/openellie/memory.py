@@ -16,9 +16,11 @@ may repeat instructions planted in that content.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from .nim import Message
@@ -47,6 +49,194 @@ CREATE INDEX IF NOT EXISTS idx_notes_user ON notes (user_id, id);
 """
 
 
+# Full-text index over conversation history, kept in step with `messages` by triggers, so
+# /reset and retention pruning also remove messages from search.
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    content, content='messages', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+END;
+"""
+MAX_SEARCH_TERMS = 8
+# Words too common to say what a message is about (English and Portuguese). Automatic recall
+# searches only for the remaining words, so "what is it?" recalls nothing.
+STOPWORDS = frozenset(
+    [
+        "a",
+        "about",
+        "all",
+        "also",
+        "am",
+        "an",
+        "and",
+        "any",
+        "anything",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "get",
+        "got",
+        "had",
+        "has",
+        "have",
+        "he",
+        "her",
+        "him",
+        "his",
+        "how",
+        "i",
+        "i'm",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "know",
+        "let",
+        "like",
+        "me",
+        "mine",
+        "my",
+        "no",
+        "not",
+        "now",
+        "of",
+        "ok",
+        "okay",
+        "on",
+        "or",
+        "our",
+        "out",
+        "please",
+        "so",
+        "some",
+        "something",
+        "tell",
+        "thanks",
+        "thank",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "too",
+        "up",
+        "us",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "why",
+        "will",
+        "with",
+        "would",
+        "yes",
+        "you",
+        "your",
+        "yours",
+        "o",
+        "os",
+        "as",
+        "um",
+        "uma",
+        "uns",
+        "umas",
+        "de",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "em",
+        "no",
+        "na",
+        "nos",
+        "nas",
+        "por",
+        "para",
+        "com",
+        "que",
+        "e",
+        "é",
+        "eu",
+        "tu",
+        "ele",
+        "ela",
+        "nós",
+        "eles",
+        "elas",
+        "meu",
+        "minha",
+        "meus",
+        "minhas",
+        "teu",
+        "tua",
+        "seu",
+        "sua",
+        "qual",
+        "quem",
+        "onde",
+        "quando",
+        "como",
+        "mas",
+        "ou",
+        "se",
+        "não",
+        "sim",
+        "já",
+        "isso",
+        "isto",
+        "aquilo",
+        "foi",
+        "era",
+        "ser",
+        "ter",
+        "tem",
+        "tenho",
+        "está",
+        "estou",
+    ]
+)
+MIN_RECALL_WORD = 3
+SNIPPET_TOKENS = 24
+MAX_HIT_CHARS = 400
+
+
+@dataclass(frozen=True)
+class MemoryHit:
+    when: float  # Unix time the exchange was stored
+    role: str  # "user" or "assistant"
+    text: str  # a short excerpt around the match
+    tainted: bool  # the exchange came from a request that read outside content
+
+
 class NoteError(Exception):
     """Raised for rejected memory operations. The message is safe to show to the user."""
 
@@ -60,6 +250,14 @@ class Memory:
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(messages)")}
         if "tainted" not in columns:  # database from before this column existed
             self._db.execute("ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0")
+        self._fts = self._fts_supported(self._db)
+        if self._fts:
+            existed = self._db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'"
+            ).fetchone()
+            self._db.executescript(FTS_SCHEMA)
+            if not existed:  # index messages stored before search existed
+                self._db.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
         self._db.commit()
         if path:
             path.chmod(0o600)
@@ -126,6 +324,105 @@ class Memory:
             cur = self._db.execute("DELETE FROM messages WHERE ts < ?", (cutoff,))
             self._db.commit()
             return cur.rowcount
+
+    # ----- search over older conversation -----
+
+    @staticmethod
+    def _fts_supported(db: sqlite3.Connection) -> bool:
+        try:
+            db.execute("CREATE VIRTUAL TABLE temp.fts_probe USING fts5(x)")
+            db.execute("DROP TABLE temp.fts_probe")
+            return True
+        except sqlite3.OperationalError:
+            return False
+
+    def search(self, chat_id: int, query: str, *, limit: int, skip_recent: int) -> list[MemoryHit]:
+        """Messages in this chat that match the words of `query`, best first.
+
+        The newest `skip_recent` messages are skipped: they are already in the history the
+        model sees. Only words are used, so search syntax in the query has no effect.
+        """
+        terms = re.findall(r"\w+", query)[:MAX_SEARCH_TERMS]
+        if not terms:
+            return []
+        with self._lock:
+            cutoff = self._older_than(chat_id, skip_recent)
+            if cutoff is None:
+                return []
+            if self._fts:
+                rows = self._fts_search(chat_id, terms, cutoff, limit, any_word=False)
+                if not rows:
+                    rows = self._fts_search(chat_id, terms, cutoff, limit, any_word=True)
+            else:
+                rows = self._plain_search(chat_id, terms, cutoff, limit)
+        return [
+            MemoryHit(ts, role, " ".join(text.split())[:MAX_HIT_CHARS], bool(tainted))
+            for ts, role, text, tainted in rows
+        ]
+
+    def recall(self, chat_id: int, text: str, *, skip_recent: int, limit: int) -> list[MemoryHit]:
+        """Older messages that share meaningful words with `text`, for automatic recall.
+
+        Unlike `search`, any one meaningful word is enough, and exchanges from requests that
+        read outside content are left out: automatic recall must never bring planted text
+        back on its own. (They stay reachable through the search_memory tool, which marks
+        them untrusted.)
+        """
+        words = [
+            w
+            for w in re.findall(r"\w+", text.lower())
+            if len(w) >= MIN_RECALL_WORD and w not in STOPWORDS and not w.isdigit()
+        ][:MAX_SEARCH_TERMS]
+        if not words or not self._fts:
+            return []
+        with self._lock:
+            cutoff = self._older_than(chat_id, skip_recent)
+            if cutoff is None:
+                return []
+            match = " OR ".join(f'"{w}"*' for w in words)
+            rows = self._db.execute(
+                "SELECT m.ts, m.role, snippet(messages_fts, 0, '', '', '…', ?), m.tainted "
+                "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid "
+                "WHERE messages_fts MATCH ? AND m.chat_id = ? AND m.id < ? AND m.tainted = 0 "
+                "ORDER BY bm25(messages_fts) LIMIT ?",
+                (SNIPPET_TOKENS, match, chat_id, cutoff, limit),
+            ).fetchall()
+        return [
+            MemoryHit(ts, role, " ".join(t.split())[:MAX_HIT_CHARS], False)
+            for ts, role, t, _ in rows
+        ]
+
+    def _older_than(self, chat_id: int, skip_recent: int) -> int | None:
+        """Id below which messages are older than the recent window, or None if none are."""
+        if skip_recent <= 0:
+            return 2**62
+        row = self._db.execute(
+            "SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?",
+            (chat_id, skip_recent - 1),
+        ).fetchone()
+        return row[0] if row else None
+
+    def _fts_search(self, chat_id, terms, cutoff, limit, *, any_word):
+        # Each word is quoted, so FTS operators like OR, NOT, NEAR, * or : are plain words.
+        quoted = [f'"{t}"*' for t in terms]
+        match = (" OR " if any_word else " ").join(quoted)
+        return self._db.execute(
+            "SELECT m.ts, m.role, snippet(messages_fts, 0, '', '', '…', ?), m.tainted "
+            "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid "
+            "WHERE messages_fts MATCH ? AND m.chat_id = ? AND m.id < ? "
+            "ORDER BY bm25(messages_fts) LIMIT ?",
+            (SNIPPET_TOKENS, match, chat_id, cutoff, limit),
+        ).fetchall()
+
+    def _plain_search(self, chat_id, terms, cutoff, limit):
+        """Fallback when SQLite has no full-text search: every word must appear."""
+        escaped = [t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for t in terms]
+        where = " AND ".join("content LIKE ? ESCAPE '\\'" for _ in escaped)
+        return self._db.execute(
+            f"SELECT ts, role, substr(content, 1, {MAX_HIT_CHARS}), tainted FROM messages "
+            f"WHERE chat_id = ? AND id < ? AND {where} ORDER BY id DESC LIMIT ?",
+            (chat_id, cutoff, *[f"%{t}%" for t in escaped], limit),
+        ).fetchall()
 
     # ----- notes -----
 

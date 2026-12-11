@@ -7,6 +7,7 @@ from .base import Confirm, Permission, Tool, ToolContext, ToolError, ToolResult
 from .basic import CALCULATE, GET_CURRENT_TIME, REMEMBER
 from .code import make_run_python
 from .files import LIST_FILES, READ_FILE, WRITE_FILE
+from .recall import SEARCH_MEMORY
 from .reminders import CANCEL_REMINDER, LIST_REMINDERS, SET_REMINDER
 from .search import WEB_SEARCH
 from .web import WEB_FETCH
@@ -51,6 +52,7 @@ def default_registry(
         READ_FILE,
         WRITE_FILE,
         REMEMBER,
+        SEARCH_MEMORY,
     ]
     if settings.web_tools_enabled:
         tools.append(WEB_FETCH)

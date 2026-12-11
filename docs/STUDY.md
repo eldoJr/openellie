@@ -132,6 +132,12 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 
 - `~/.openellie/persona.md`, created once with the default, reloaded when its modification time or size changes. Core safety rules are appended in code. Live check with the real model: a warm self-introduction with a pun, a one-word fact answer, and a plain refusal when asked for the API key.
 
+## Memory search (live checks, 2026-12-11)
+- SQLite FTS5 over the `messages` table, kept in sync by triggers, so `/reset` and retention cleanup also clear the index. Existing databases are indexed on upgrade. If FTS5 is missing, a plain `LIKE` search is the fallback. No embeddings: nothing extra is sent to NVIDIA.
+- The `search_memory` tool alone was not enough. In live tests the Fast model often answered "I don't know" without calling it. So the brain now also runs automatic recall: key words of the question (stop words removed) are searched, and up to `recall_max` (3) matches from older, untainted exchanges go into the system prompt.
+- Live results with the real model: dentist name, sister's visit and "when is my sister coming" answered from recall; "capital of Peru" recalled nothing and was answered normally.
+- "Am I allergic to anything?" recalled the penicillin fact but the model first answered that it wasn't sure. The background header said to "ignore them if they do not fit". Rewording it to "treat what the user said there as facts about them... if one answers the question, use it and answer plainly" fixed it: the model answered "you mentioned being allergic to penicillin". Dentist and the Peru control still answered correctly.
+
 ## Topics to study
 
 **Telegram**

@@ -163,6 +163,7 @@ Ellie can use tools, not just talk. In Telegram you ask in plain words, and she 
 | `read_file`, `list_files` | Reads from a private workspace folder, `~/.openellie/workspace` | No |
 | `write_file` | Writes plain-text files in that workspace only | **Always** |
 | `remember` | Saves a long-term note about you | **Always** |
+| `search_memory` | Searches your older conversations with Ellie, beyond the recent 20 messages (see below) | No |
 | `calculate`, `get_current_time` | Exact arithmetic, the local time | No |
 | `run_python` | Runs a short Python program in a locked-down sandbox and returns what it printed | **Always**, and you see the full code first |
 
@@ -183,6 +184,12 @@ Other limits:
 - **Audit:** the log records which tool ran, whether it worked, how long it took, and for web fetches the host name. It never records arguments, file contents or page text.
 - **Not built yet:** shell commands, calendar or email access. Tools are off in the web UI chat and only work in Telegram, where the approval buttons live.
 - Switch tools off with `tools_enabled = false`, or just the web tool with `web_tools_enabled = false`, in `config.toml`.
+
+**Memory search.** Older conversations are indexed on your Mac with SQLite full-text search (FTS5). Nothing extra goes to NVIDIA to build the index: no embeddings, no second model. It works in two ways:
+- **Automatic recall.** Before each Telegram reply, the brain searches older messages for the key words of your question and adds up to 3 matches to the instructions as background facts. So "am I allergic to anything?" finds "I'm allergic to penicillin" from last week without a tool call. Only exchanges that never read outside content are used, so a planted web page cannot be recalled into a later request. Messages still in the recent history are skipped. Switch it off with `auto_recall = false`; change the count with `recall_max`.
+- **The `search_memory` tool.** Ellie can also search on purpose. It never asks first because it only reads, but if any match came from an exchange that read outside content, the request becomes tainted like any other outside content.
+
+Search covers only the current chat and respects retention: `/reset` and the `memory_retention_days` cleanup also remove messages from the index. Search terms are treated as plain words, so FTS query syntax in a message cannot change the search. Recalled text is sent to NVIDIA as part of that turn's prompt, like recent history.
 
 **Web search (`web_search`) uses SearXNG**, an open-source metasearch engine (AGPL-3.0) that runs on your Mac. No API key and no account. It asks several search engines for you and returns results as JSON.
 
@@ -427,7 +434,7 @@ Security notes for this stack:
 1. **Foundation (in progress, core done):** repo layout (Python brain, Rust CLI, Angular UI), config, Keychain secrets, NIM client with streaming, Rust `onboard` that verifies the API key.
 2. **Telegram (built, needs a live test):** long-polling bot with a terminal-managed allow-list, streamed replies, short in-memory history, a daily request limit and latency logging.
 3. **Policy engine and audit log (built):** approval, size, per-minute and daily limits in one `Policy`; SQLite audit log without message text; `audit` and `doctor` commands. The confirmation flow for side-effect tools comes with the first tools.
-4. **Memory (built):** conversation history and user-saved notes in SQLite (`/remember`, `/notes`, `/forget`, `/reset` in Telegram). Retention: history 30 days, set with `memory_retention_days`. Notes are added only by you, never by the model. Searchable memory (FTS5) and model-suggested notes with confirmation are later.
+4. **Memory (built):** conversation history and user-saved notes in SQLite (`/remember`, `/notes`, `/forget`, `/reset` in Telegram). Retention: history 30 days, set with `memory_retention_days`. Notes are added only by you, or by the `remember` tool after you approve. Older conversations are searchable (FTS5), with automatic recall of matching facts.
 5. **Web UI (built):** Angular app served by the brain on localhost. Sign in by pasting the local API token (kept in tab memory only). Pages: chat with streaming, status, approvals (with a confirmation dialog), audit log. Hardened with CSP, host and origin checks, and no HTML injection of model output.
 6. **Images and documents (built, image path not yet verified live):** Telegram photos, JPEG/PNG/WebP files and plain text files go to the Heavy model, labelled as untrusted data. Type is decided from the bytes, size is capped (4 MB), and memory stores only a placeholder. PDFs are deferred: they need a PDF library and isolation, which is a separate decision.
 7. **Model routing and fallback (built):** fast model for chat, heavy model for photos, files and `/deep <question>`. If a model fails before its first token, the router retries once and then tries the other model. A circuit breaker pauses a model after repeated failures. Photos never fall back to the text-only model. Fallback to a different provider (LiteLLM) is not built, because no second provider is configured.
