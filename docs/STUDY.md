@@ -124,6 +124,14 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - **Not yet verified: the first real run on GitHub.** The biggest unknown is the code-sandbox tests on GitHub's Python 3.15 build, which may live at a different path than Homebrew's and need extra sandbox rules.
 - Open: Dependabot or Renovate to propose dependency updates as pull requests, so CI tests them. Open: branch protection so `main` only accepts green builds.
 
+## Photos (re-checked 2026-12-11, evening)
+
+- Image input still returns HTTP 503 `content safety screening is temporarily unavailable`, hours after the first failure. The omni model (`nemotron-3-nano-omni-30b-a3b-reasoning`) returns the same 503 for images, while it handles audio fine. So all image input on this account goes through one NVIDIA screening service that is down, or not available on the free trial. Not fixable in Ellie. Open: ask NVIDIA, or check again later.
+
+## Personality (2026-12-11)
+
+- `~/.openellie/persona.md`, created once with the default, reloaded when its modification time or size changes. Core safety rules are appended in code. Live check with the real model: a warm self-introduction with a pun, a one-word fact answer, and a plain refusal when asked for the API key.
+
 ## Topics to study
 
 **Telegram**

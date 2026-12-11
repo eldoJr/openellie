@@ -17,6 +17,7 @@ from .audit import AuditLog
 from .config import ConfigError, ensure_state_dir, load_settings, state_dir
 from .memory import Memory
 from .nim import NimClient
+from .persona import Persona
 from .sandbox import Sandbox
 from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_api_token
 from .telegram import TelegramBot, TelegramClient
@@ -81,6 +82,8 @@ def build_app():
         log.info("pruned %d audit events older than %d days", pruned, settings.audit_retention_days)
     audit.record("service_started", model=settings.model, thinking=settings.thinking)
     memory = Memory(state / "memory.sqlite")
+    persona = Persona(state)
+    persona.ensure_file()  # creates ~/.openellie/persona.md once, for you to edit
     expired = memory.prune(settings.memory_retention_days)
     if expired:
         log.info("pruned %d messages older than %d days", expired, settings.memory_retention_days)
@@ -95,6 +98,7 @@ def build_app():
             state,
             audit=audit,
             memory=memory,
+            persona=persona,
             reminders=ReminderStore(state / "reminders.sqlite"),
             sandbox=make_sandbox(settings, state),
         )
@@ -123,6 +127,7 @@ def build_app():
         audit=audit,
         memory=memory,
         ui_dir=default_ui_dir(),
+        persona=persona,
     )
 
 

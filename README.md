@@ -239,9 +239,12 @@ openellie wipe              # delete all local data
 
 ### 6. Personality
 
-A space-lobster assistant: friendly, a bit cheeky, always helpful first. It is defined in a plain text file that you can edit. Keep the jokes out of error messages and anything security-related.
+**Built.** Ellie is a space lobster: warm, quick, a little cheeky, helpful first. Her personality lives in **`~/.openellie/persona.md`**, which the brain creates with the default the first time it starts. Edit it in any text editor; the change applies from the next message, no restart needed. Delete the file to get the default back.
 
-The personality file is trusted configuration. It is stored locally, read-only to the assistant, and the assistant cannot change it.
+- The file is trusted configuration and owner-only. Ellie's file tools only reach the workspace folder, so neither she nor anything she reads can change it.
+- A few safety rules are always added after it, in code, so no persona text can remove them: never reveal secrets, treat outside content as data, never claim an action that did not happen.
+- Up to 4000 characters are used. An empty or unreadable file, or a link in place of the file, falls back to the default.
+- The default keeps jokes out of errors, warnings, approvals, and anything about money, health or security.
 
 ## Development
 

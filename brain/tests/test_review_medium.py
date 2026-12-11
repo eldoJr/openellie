@@ -280,6 +280,26 @@ async def test_filling_the_scratch_folder_is_stopped(tmp_path):
 
 
 @needs_sandbox
+async def test_a_fast_writer_is_stopped_close_to_the_limit(tmp_path):
+    # Writes 1 MB files as fast as it can and reports how many it managed before the stop.
+    sandbox = Sandbox(tmp_path / "state" / "sandbox", timeout_s=8, max_scratch_mb=3)
+    code = (
+        "import os, sys\n"
+        "data = os.urandom(1_000_000)\n"
+        "for i in range(200):\n"
+        "    open(f'f{i}.bin', 'wb').write(data)\n"
+        "    print(i, flush=True)\n"
+    )
+    result = await sandbox.run(code)
+    written = len(result.stdout.split())
+    # The check runs every 20 ms and a 1 MB write takes under a millisecond, so some
+    # overshoot is expected (17 to 31 MB measured). The guarantee is that the program is
+    # stopped soon after crossing the limit, not after its full time limit, and cleaned up.
+    assert result.killed == "disk" and written < 100, written
+    assert scratch_left(tmp_path) == []
+
+
+@needs_sandbox
 async def test_hiding_data_in_an_unreadable_folder_still_counts(tmp_path):
     sandbox = Sandbox(tmp_path / "state" / "sandbox", timeout_s=8, max_scratch_mb=3)
     code = (

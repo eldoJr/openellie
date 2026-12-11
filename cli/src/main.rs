@@ -107,6 +107,13 @@ enum ServiceCommand {
 }
 
 fn main() -> ExitCode {
+    // Rust ignores SIGPIPE, so `openellie service status | head` used to panic with
+    // "Broken pipe" once `head` closed the pipe. The default action ends the program
+    // quietly instead, like other command-line tools.
+    // SAFETY: called once at start-up, before any threads exist.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Onboard => onboard(),
@@ -606,6 +613,7 @@ fn doctor() -> Result<(), String> {
         ("telegram_allowlist.json", "Telegram allow-list"),
         ("audit.sqlite", "audit log"),
         ("memory.sqlite", "memory database"),
+        ("persona.md", "persona file"),
         ("telegram_offset", "Telegram offset file"),
     ] {
         checks.extend(check_private(&dir.join(file), 0o600, label));

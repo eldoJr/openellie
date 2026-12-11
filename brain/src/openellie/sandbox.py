@@ -70,7 +70,12 @@ EXTRA_METADATA = (
     "/private/var/db/timezone/zoneinfo",
     "/usr/share/locale/en_US.UTF-8/LC_CTYPE",
 )
-DISK_CHECK_EVERY = 10  # check the scratch folder's size every 10th memory poll (about 0.2 s)
+# Check the scratch folder's size on every memory poll (20 ms). This is a soft limit: a
+# fast writer can still get some tens of MB past it within one 20 ms gap (17 to 31 MB were
+# measured), then it is stopped and its folder deleted. macOS has no per-folder quota to
+# enforce it in the kernel. A walk of a normal
+# scratch folder takes about 0.03 ms, and 15 ms at the 5000-entry limit, in a thread.
+DISK_CHECK_EVERY = 1
 
 
 class SandboxError(Exception):
@@ -189,7 +194,11 @@ def unlock_and_measure(root: Path) -> tuple[int, int]:
             if stat.S_ISDIR(info.st_mode):
                 pending.append(Path(item.path))
             else:
-                used += info.st_blocks * 512  # real disk use, so sparse files are not overcounted
+                # The larger of the size and the allocated blocks: macOS updates the block
+                # count only when data reaches the disk, so blocks alone lag far behind a
+                # fast writer. (A sparse file counts at its full size, which errs safe; the
+                # 5 MB per-file limit caps it.)
+                used += max(info.st_size, info.st_blocks * 512)
     return used, entries
 
 

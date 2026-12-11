@@ -23,7 +23,7 @@ from .audit import AuditLog
 from .config import Settings
 from .memory import Memory
 from .nim import Message, NimClient, NimError
-from .persona import SYSTEM_PROMPT
+from .persona import Persona
 from .policy import Policy
 from .router import ModelRouter
 from .telegram import TelegramBot
@@ -77,8 +77,10 @@ def create_app(
     audit: AuditLog | None = None,
     memory: Memory | None = None,
     ui_dir: Path | None = None,
+    persona: Persona | None = None,
 ) -> FastAPI:
     router = ModelRouter(nim, settings, audit) if nim else None
+    persona = persona or Persona(None)
     # The same per-minute and daily limits as Telegram, so the NVIDIA quota is protected
     # on every path to the model.
     web_policy = Policy(settings, allowlist, audit or AuditLog(None))
@@ -167,7 +169,11 @@ def create_app(
             raise HTTPException(429, decision.reply or "limit reached")
 
         history = memory.history(WEB_CHAT_ID, settings.history_messages, 12_000) if memory else []
-        messages = [Message("system", SYSTEM_PROMPT), *history, Message("user", body.message)]
+        messages = [
+            Message("system", persona.system_prompt()),
+            *history,
+            Message("user", body.message),
+        ]
 
         async def events() -> AsyncIterator[str]:
             reply: list[str] = []

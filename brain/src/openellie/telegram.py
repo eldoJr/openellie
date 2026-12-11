@@ -35,7 +35,7 @@ from .audit import AuditLog
 from .config import Settings
 from .memory import Memory, NoteError
 from .nim import Message, NimClient, NimError
-from .persona import SYSTEM_PROMPT
+from .persona import Persona
 from .policy import Policy
 from .router import ModelRouter
 from .sandbox import Sandbox
@@ -318,6 +318,7 @@ class TelegramBot:
         reminders: ReminderStore | None = None,
         fetcher: SafeFetcher | None = None,
         sandbox: Sandbox | None = None,
+        persona: Persona | None = None,
     ):
         self.client = client
         self.allowlist = allowlist
@@ -339,6 +340,7 @@ class TelegramBot:
         self._workspace = ensure_workspace(state_dir / "workspace")
         self._confirms: dict[str, _PendingConfirm] = {}
         self._sandbox = sandbox
+        self._persona = persona or Persona(None)
         self._search = SearchClient(settings.search_url) if settings.search_url else None
         self._agent = (
             Agent(
@@ -776,7 +778,7 @@ class TelegramBot:
         history, carried = self.memory.history_with_taint(
             chat_id, self._settings.history_messages, MAX_HISTORY_CHARS
         )
-        system = SYSTEM_PROMPT + self.memory.notes_prompt(user_id)
+        system = self._persona.system_prompt() + self.memory.notes_prompt(user_id)
         if attachment is None:
             user_turn = Message("user", forwarded_turn(text) if forwarded else text)
         else:
