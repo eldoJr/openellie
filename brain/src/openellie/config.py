@@ -61,6 +61,14 @@ class Settings:
     max_attachment_bytes: int = 4_000_000
     max_text_attachment_chars: int = 20_000
     daily_heavy_limit: int = 50
+    tools_enabled: bool = True
+    web_tools_enabled: bool = True
+    max_tool_steps: int = 5
+    max_tool_calls: int = 8
+    max_tool_result_chars: int = 6000
+    daily_tool_limit: int = 200
+    confirm_timeout_s: float = 120.0
+    web_fetch_max_bytes: int = 1_000_000
     stt_model: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     max_voice_seconds: int = 120
     max_voice_bytes: int = 2_000_000

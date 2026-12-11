@@ -13,12 +13,16 @@ import asyncio
 import contextlib
 import logging
 import re
+import secrets
 import time
 from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
 
 import httpx
 
 from . import speech
+from .agent import TOOLS_PROMPT, Agent, ConfirmRequest
 from .allowlist import Allowlist
 from .attachments import (
     UNTRUSTED_NOTE,
@@ -34,6 +38,10 @@ from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
 from .policy import Policy
 from .router import ModelRouter
+from .tools import ToolContext, default_registry
+from .tools.files import ensure_workspace
+from .tools.reminders import ReminderStore
+from .tools.web import SafeFetcher
 
 # These log full request URLs, which contain the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -57,6 +65,7 @@ HELP_TEXT = (
 FALLBACK_NOTICE = "(The big model is busy, so the fast one answered.)\n\n"
 EDIT_INTERVAL_S = 1.0  # Telegram throttles edits, roughly one per second per chat
 MAX_HISTORY_CHARS = 12_000
+REMINDER_POLL_S = 5.0
 MAX_NOTE_LIST_CHARS = 3500
 
 
@@ -126,17 +135,30 @@ class TelegramClient:
         return await self.call("getMe")
 
     async def get_updates(self, offset: int | None, timeout: int) -> list[dict]:
-        params: dict = {"timeout": timeout, "allowed_updates": ["message"]}
+        params: dict = {"timeout": timeout, "allowed_updates": ["message", "callback_query"]}
         if offset is not None:
             params["offset"] = offset
         return await self.call("getUpdates", **params)
 
-    async def send_message(self, chat_id: int, text: str) -> dict:
+    async def send_message(self, chat_id: int, text: str, reply_markup: dict | None = None) -> dict:
+        if reply_markup:
+            return await self.call(
+                "sendMessage", chat_id=chat_id, text=text, reply_markup=reply_markup
+            )
         return await self.call("sendMessage", chat_id=chat_id, text=text)
 
-    async def edit_message_text(self, chat_id: int, message_id: int, text: str) -> None:
+    async def answer_callback_query(self, callback_id: str, text: str = "") -> None:
+        with contextlib.suppress(TelegramApiError):  # a late answer is harmless
+            await self.call("answerCallbackQuery", callback_query_id=callback_id, text=text)
+
+    async def edit_message_text(
+        self, chat_id: int, message_id: int, text: str, *, remove_buttons: bool = False
+    ) -> None:
+        extra = {"reply_markup": {"inline_keyboard": []}} if remove_buttons else {}
         try:
-            await self.call("editMessageText", chat_id=chat_id, message_id=message_id, text=text)
+            await self.call(
+                "editMessageText", chat_id=chat_id, message_id=message_id, text=text, **extra
+            )
         except TelegramApiError as exc:
             if "not modified" in str(exc):
                 return
@@ -232,6 +254,18 @@ class StreamingMessage:
             self._last_flush = time.monotonic()
 
 
+def _plain(text: str, limit: int) -> str:
+    """Text from a model or a stranger, made safe to show: no control characters, capped."""
+    return "".join(ch for ch in text if ch.isprintable() or ch in "\n ")[:limit]
+
+
+@dataclass
+class _PendingConfirm:
+    user_id: int
+    chat_id: int
+    future: asyncio.Future
+
+
 class TelegramBot:
     def __init__(
         self,
@@ -245,6 +279,8 @@ class TelegramBot:
         edit_interval_s: float = EDIT_INTERVAL_S,
         audit: AuditLog | None = None,
         memory: Memory | None = None,
+        reminders: ReminderStore | None = None,
+        fetcher: SafeFetcher | None = None,
     ):
         self.client = client
         self.allowlist = allowlist
@@ -261,6 +297,21 @@ class TelegramBot:
         self._router = ModelRouter(nim, settings, self.audit) if nim else None
         self._policy = Policy(settings, allowlist, self.audit)
         self._tasks: set[asyncio.Task] = set()
+        self.reminders = reminders or ReminderStore(None)
+        self._fetcher = fetcher or SafeFetcher(max_bytes=settings.web_fetch_max_bytes)
+        self._workspace = ensure_workspace(state_dir / "workspace")
+        self._confirms: dict[str, _PendingConfirm] = {}
+        self._agent = (
+            Agent(
+                self._router,
+                default_registry(settings),
+                settings,
+                self.audit,
+                admit_tool=self._policy.admit_tool,
+            )
+            if self._router and settings.tools_enabled
+            else None
+        )
 
     # ----- lifecycle -----
 
@@ -279,6 +330,15 @@ class TelegramBot:
         await self.client.aclose()
 
     async def run(self) -> None:
+        reminders = asyncio.create_task(self._reminder_loop())
+        try:
+            await self._run_polling()
+        finally:
+            reminders.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reminders
+
+    async def _run_polling(self) -> None:
         try:
             me = await self.client.get_me()
         except TelegramApiError as exc:
@@ -336,6 +396,9 @@ class TelegramBot:
             log.error("update failed: %s", type(exc).__name__)
 
     async def _handle(self, update: dict) -> None:
+        if isinstance(update.get("callback_query"), dict):
+            await self._handle_callback(update["callback_query"])
+            return
         msg = update.get("message")
         if not isinstance(msg, dict):
             return
@@ -383,6 +446,109 @@ class TelegramBot:
 
         async with self._locks[chat_id]:  # keep one chat's replies in order
             await self._respond(chat_id, user_id, text, deep=deep)
+
+    # ----- approvals for actions -----
+
+    def _confirmer(self, chat_id: int, user_id: int):
+        """A function the agent calls to ask this user to approve an action."""
+
+        async def confirm(req: ConfirmRequest) -> bool:
+            token = secrets.token_hex(8)
+            future = asyncio.get_running_loop().create_future()
+            self._confirms[token] = _PendingConfirm(user_id, chat_id, future)
+            text = "🛠 Ellie wants to do this:\n\n" + _plain(req.description, 400)
+            if req.tainted:
+                text += (
+                    "\n\n⚠️ Earlier in this request I read content from outside (a web page "
+                    "or file). Approve only if this is what you asked for."
+                )
+            keyboard = {
+                "inline_keyboard": [
+                    [
+                        {"text": "✅ Approve", "callback_data": f"ok:{token}"},
+                        {"text": "❌ Cancel", "callback_data": f"no:{token}"},
+                    ]
+                ]
+            }
+            sent = await self.client.send_message(chat_id, text, keyboard)
+            approved, status = False, "⌛ Expired. Nothing was done."
+            try:
+                approved = await asyncio.wait_for(future, self._settings.confirm_timeout_s)
+                status = "✅ Approved" if approved else "❌ Cancelled. Nothing was done."
+            except TimeoutError:
+                pass
+            finally:
+                self._confirms.pop(token, None)
+            with contextlib.suppress(TelegramApiError):
+                await self.client.edit_message_text(
+                    chat_id, sent["message_id"], f"{text}\n\n{status}", remove_buttons=True
+                )
+            self.audit.record("tool_confirm", user_id=user_id, tool=req.tool, approved=approved)
+            return approved
+
+        return confirm
+
+    def _deny_pending(self, chat_id: int) -> int:
+        count = 0
+        for entry in self._confirms.values():
+            if entry.chat_id == chat_id and not entry.future.done():
+                entry.future.set_result(False)
+                count += 1
+        return count
+
+    async def _handle_callback(self, query: dict) -> None:
+        """A tap on an Approve or Cancel button.
+
+        The button only carries a random token. What will run was stored on the server when
+        the question was asked, so a tap can approve or cancel it but never change it.
+        """
+        query_id, sender, data = query.get("id"), query.get("from") or {}, query.get("data")
+        if not isinstance(query_id, str) or not isinstance(sender.get("id"), int):
+            return
+        user_id = sender["id"]
+        if not self._policy.is_approved(user_id):
+            return  # strangers get no answer at all
+        match = re.fullmatch(r"(ok|no):([0-9a-f]{16})", data) if isinstance(data, str) else None
+        entry = self._confirms.get(match.group(2)) if match else None
+        chat_id = ((query.get("message") or {}).get("chat") or {}).get("id")
+        if entry is None:
+            await self.client.answer_callback_query(query_id, "This request has expired.")
+            return
+        if entry.user_id != user_id or entry.chat_id != chat_id:
+            await self.client.answer_callback_query(query_id, "This is not yours to answer.")
+            return
+        approved = match.group(1) == "ok"
+        if not entry.future.done():
+            entry.future.set_result(approved)
+        await self.client.answer_callback_query(query_id, "Approved" if approved else "Cancelled")
+
+    # ----- reminders -----
+
+    async def deliver_due_reminders(self) -> int:
+        sent = 0
+        for item in self.reminders.due(time.time()):
+            try:
+                await self.client.send_message(
+                    item.chat_id, f"⏰ Reminder: {_plain(item.text, 300)}"
+                )
+            except TelegramApiError as exc:
+                log.warning("reminder %d not delivered: %s", item.id, type(exc).__name__)
+                self.reminders.record_failure(item.id)
+                continue
+            self.reminders.mark_sent(item.id)
+            self.audit.record("reminder_sent", user_id=item.user_id)
+            sent += 1
+        return sent
+
+    async def _reminder_loop(self) -> None:
+        while True:
+            try:
+                await self.deliver_due_reminders()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - keep delivering reminders
+                log.error("reminder loop error: %s", type(exc).__name__)
+            await asyncio.sleep(REMINDER_POLL_S)
 
     async def _handle_voice(self, voice: dict, chat_id: int, user_id: int) -> None:
         """A voice note: transcribe it, show the transcript, then answer like a text message."""
@@ -512,6 +678,9 @@ class TelegramBot:
         send = self.client.send_message
         if command == "/start" or command == "/help":
             await send(chat_id, HELP_TEXT)
+        elif command == "/cancel":
+            count = self._deny_pending(chat_id)
+            await send(chat_id, "Cancelled." if count else "There is nothing to cancel.")
         elif command == "/reset":
             self.memory.clear_history(chat_id)
             self.audit.record("history_reset", user_id=user_id)
@@ -560,11 +729,33 @@ class TelegramBot:
         messages = [Message("system", system), *history, user_turn]
 
         asked_for_heavy = deep or attachment is not None
-        routed = self._router.reply(
-            messages,
-            vision=attachment is not None and attachment.kind == "image",
-            prefer_heavy=asked_for_heavy,
-        )
+        vision = attachment is not None and attachment.kind == "image"
+        if self._agent is not None:
+            now = datetime.now().astimezone()
+            messages[0] = Message(
+                "system",
+                f"{system}{TOOLS_PROMPT}\nCurrent local time: "
+                f"{now:%A %Y-%m-%d %H:%M} ({now.tzname()}).",
+            )
+            ctx = ToolContext(
+                user_id=user_id,
+                chat_id=chat_id,
+                settings=self._settings,
+                memory=self.memory,
+                reminders=self.reminders,
+                workspace=self._workspace,
+                fetcher=self._fetcher,
+                now=lambda: datetime.now().astimezone(),
+            )
+            routed = self._agent.run(
+                messages,
+                ctx,
+                self._confirmer(chat_id, user_id),
+                vision=vision,
+                prefer_heavy=asked_for_heavy,
+            )
+        else:
+            routed = self._router.reply(messages, vision=vision, prefer_heavy=asked_for_heavy)
         await self.client.send_chat_action(chat_id)
         out = StreamingMessage(self.client, chat_id, self._edit_interval)
         reply: list[str] = []
@@ -593,6 +784,7 @@ class TelegramBot:
             chars_in=len(text),
             chars_out=len(answer),
             model=routed.model,
+            tools=getattr(routed, "tool_calls", 0),
         )
         mode = self._settings.spoken_replies
         if mode == "always" or (mode == "auto" and voice_in):

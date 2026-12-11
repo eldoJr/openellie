@@ -1,0 +1,53 @@
+"""Tools Ellie can use. See base.py for how permissions and confirmation work."""
+
+from __future__ import annotations
+
+from ..config import Settings
+from .base import Confirm, Permission, Tool, ToolContext, ToolError, ToolResult
+from .basic import CALCULATE, GET_CURRENT_TIME, REMEMBER
+from .files import LIST_FILES, READ_FILE, WRITE_FILE
+from .reminders import CANCEL_REMINDER, LIST_REMINDERS, SET_REMINDER
+from .web import WEB_FETCH
+
+__all__ = [
+    "Confirm",
+    "Permission",
+    "Tool",
+    "ToolContext",
+    "ToolError",
+    "ToolRegistry",
+    "ToolResult",
+    "default_registry",
+]
+
+
+class ToolRegistry:
+    def __init__(self, tools: list[Tool]):
+        self._tools = {tool.name: tool for tool in tools}
+
+    def get(self, name: str) -> Tool | None:
+        return self._tools.get(name)
+
+    def names(self) -> list[str]:
+        return sorted(self._tools)
+
+    def specs(self) -> list[dict]:
+        """Definitions sent to the model."""
+        return [tool.spec() for tool in self._tools.values()]
+
+
+def default_registry(settings: Settings) -> ToolRegistry:
+    tools = [
+        GET_CURRENT_TIME,
+        CALCULATE,
+        SET_REMINDER,
+        LIST_REMINDERS,
+        CANCEL_REMINDER,
+        LIST_FILES,
+        READ_FILE,
+        WRITE_FILE,
+        REMEMBER,
+    ]
+    if settings.web_tools_enabled:
+        tools.append(WEB_FETCH)
+    return ToolRegistry(tools)

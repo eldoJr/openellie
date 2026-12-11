@@ -90,7 +90,31 @@ class ModelRouter:
     def reply(
         self, messages: list[Message], *, vision: bool = False, prefer_heavy: bool = False
     ) -> RoutedReply:
-        return RoutedReply(self, messages, self.plan(vision=vision, prefer_heavy=prefer_heavy))
+        """Text-only streaming with fallback."""
+
+        def open_stream(cand: Candidate, max_retries: int | None):
+            return self._nim.stream_chat(
+                messages, model=cand.model, max_retries=max_retries, **cand.options
+            )
+
+        return RoutedReply(self, self.plan(vision=vision, prefer_heavy=prefer_heavy), open_stream)
+
+    def turn(
+        self,
+        messages: list[Message],
+        *,
+        tools: list[dict] | None = None,
+        vision: bool = False,
+        prefer_heavy: bool = False,
+    ) -> RoutedReply:
+        """One model turn that may end in tool calls. Events are TextDelta and ToolCalls."""
+
+        def open_stream(cand: Candidate, max_retries: int | None):
+            return self._nim.stream_turn(
+                messages, tools=tools, model=cand.model, max_retries=max_retries, **cand.options
+            )
+
+        return RoutedReply(self, self.plan(vision=vision, prefer_heavy=prefer_heavy), open_stream)
 
     # ----- circuit breaker -----
 
@@ -131,51 +155,50 @@ class ModelRouter:
 
 
 class RoutedReply:
-    """Async iterable of text deltas. After iteration starts, `model` names who answered."""
+    """Async iterable of stream items. After iteration starts, `model` names who answered.
 
-    def __init__(self, router: ModelRouter, messages: list[Message], candidates: list[Candidate]):
+    Items are text strings for `reply()` and TextDelta or ToolCalls events for `turn()`.
+    """
+
+    def __init__(
+        self,
+        router: ModelRouter,
+        candidates: list[Candidate],
+        open_stream: Callable[[Candidate, int | None], AsyncIterator[Any]],
+    ):
         self._router = router
-        self._messages = messages
         self._candidates = candidates
+        self._open_stream = open_stream
         self.model: str | None = None
         self.fell_back_from: str | None = None
 
-    def __aiter__(self) -> AsyncIterator[str]:
+    def __aiter__(self) -> AsyncIterator[Any]:
         return self._run()
 
-    async def _run(self) -> AsyncIterator[str]:
+    async def _run(self) -> AsyncIterator[Any]:
         router = self._router
-        last_error: NimError | None = None
         for index, cand in enumerate(self._candidates):
             is_last = index == len(self._candidates) - 1
             started = False
             try:
                 # With a fallback ahead, give up on this model quickly.
-                async for delta in router._nim.stream_chat(
-                    self._messages,
-                    model=cand.model,
-                    max_retries=None if is_last else 1,
-                    **cand.options,
-                ):
+                async for item in self._open_stream(cand, None if is_last else 1):
                     if not started:
                         started = True
                         self.model = cand.model
                         router.record_success(cand.model)
-                    yield delta
+                    yield item
                 if started:
                     return
-                # The stream ended without any answer text (for example, reasoning used
-                # the whole token budget). That is a failure, not an empty answer.
+                # The stream ended without any answer (for example, reasoning used the
+                # whole token budget). That is a failure, not an empty answer.
                 raise NimError("the model returned no answer text", None)
             except NimError as exc:
                 if started:
-                    raise  # text is already on screen: report the failure, do not switch
+                    raise  # output is already on screen: report the failure, do not switch
                 router.record_failure(cand.model, exc)
-                last_error = exc
                 if is_last or not router.can_fall_back(exc):
                     raise
                 if self.fell_back_from is None:
                     self.fell_back_from = cand.model
                 router.note_fallback(cand.model, self._candidates[index + 1].model, exc)
-        if last_error:  # pragma: no cover - the loop always returns or raises
-            raise last_error

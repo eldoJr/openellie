@@ -29,11 +29,38 @@ class NimError(Exception):
 
 @dataclass
 class Message:
-    role: str  # "system" | "user" | "assistant"
-    content: str | list[dict[str, Any]]  # a list holds OpenAI-style multimodal parts
+    role: str  # "system" | "user" | "assistant" | "tool"
+    content: str | list[dict[str, Any]] | None  # a list holds OpenAI-style multimodal parts
+    tool_calls: list[dict[str, Any]] | None = None  # set on an assistant turn that calls tools
+    tool_call_id: str | None = None  # set on a tool result
 
     def to_dict(self) -> dict[str, Any]:
-        return {"role": self.role, "content": self.content}
+        data: dict[str, Any] = {"role": self.role, "content": self.content}
+        if self.tool_calls:
+            data["tool_calls"] = self.tool_calls
+        if self.tool_call_id:
+            data["tool_call_id"] = self.tool_call_id
+        return data
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # raw JSON text exactly as the model wrote it. Validate before use.
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    text: str
+
+
+@dataclass(frozen=True)
+class ToolCalls:
+    calls: tuple[ToolCall, ...]
+
+
+StreamEvent = TextDelta | ToolCalls
 
 
 class NimClient:
@@ -87,21 +114,48 @@ class NimClient:
         reasoning: dict[str, Any] | None = None,
         max_retries: int | None = None,
     ) -> AsyncIterator[str]:
-        """Yield text deltas. Retries (with backoff) only before the first token.
+        """Text-only streaming. See stream_turn for the full version with tools."""
+        async for event in self.stream_turn(
+            messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            reasoning=reasoning,
+            max_retries=max_retries,
+        ):
+            if isinstance(event, TextDelta):
+                yield event.text
 
-        `max_retries` overrides the client default. The router lowers it when another
-        model is available, so a failing model does not delay the fallback.
+    async def stream_turn(
+        self,
+        messages: list[Message],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 1024,
+        reasoning: dict[str, Any] | None = None,
+        max_retries: int | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """Yield TextDelta events, then one ToolCalls event if the model wants tools.
+
+        Retries (with backoff) only before the first event.
 
         `reasoning` replaces the default "thinking off" setting. The heavy model takes
         `{"reasoning_effort": "low"}` instead of chat_template_kwargs.
+        `max_retries` overrides the client default. The router lowers it when another
+        model is available, so a failing model does not delay the fallback.
         """
-        payload = {
+        payload: dict[str, Any] = {
             "model": model or self._model,
             "messages": [m.to_dict() for m in messages],
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
         }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         if reasoning is not None:
             payload.update(reasoning)
         elif not self._thinking:
@@ -113,8 +167,8 @@ class NimClient:
         attempt = 0
         while True:
             try:
-                async for delta in self._stream_once(payload, started):
-                    yield delta
+                async for event in self._stream_once(payload, started):
+                    yield event
                 return
             except _Retryable as exc:
                 attempt += 1
@@ -126,8 +180,10 @@ class NimClient:
                 log.warning("NIM busy (status %s), retry %d in %.1fs", exc.status, attempt, delay)
                 await asyncio.sleep(delay)
 
-    async def _stream_once(self, payload: dict, started: float) -> AsyncIterator[str]:
-        first = True
+    async def _stream_once(self, payload: dict, started: float) -> AsyncIterator[StreamEvent]:
+        yielded = False  # once True, the caller has seen output, so we can no longer retry
+        logged_first = False
+        pending: dict[int, dict[str, str]] = {}  # tool calls arrive in fragments, by index
         try:
             async with self._http.stream("POST", "/chat/completions", json=payload) as resp:
                 if resp.status_code in (401, 403):
@@ -148,22 +204,45 @@ class NimClient:
                         resp.status_code,
                     )
                 async for line in resp.aiter_lines():
-                    delta = _parse_sse_line(line)
+                    delta = _parse_delta(line)
                     if delta is _DONE:
                         break
-                    if delta:
-                        if first:
-                            log.info("time_to_first_token=%.3fs", time.monotonic() - started)
-                            first = False
-                        yield delta  # type: ignore[misc]
+                    if not delta:
+                        continue
+                    # Reasoning tokens (reasoning_content) are ignored: only final text.
+                    text = delta.get("content")
+                    fragments = delta.get("tool_calls") or []
+                    if (text or fragments) and not logged_first:
+                        log.info("time_to_first_token=%.3fs", time.monotonic() - started)
+                        logged_first = True
+                    for fragment in fragments:
+                        entry = pending.setdefault(
+                            fragment.get("index", 0), {"id": "", "name": "", "args": ""}
+                        )
+                        entry["id"] = fragment.get("id") or entry["id"]
+                        function = fragment.get("function") or {}
+                        if function.get("name") and not entry["name"]:
+                            entry["name"] = function["name"]  # the name is sent once
+                        entry["args"] += function.get("arguments") or ""
+                    if text:
+                        yielded = True
+                        yield TextDelta(text)
         except httpx.TimeoutException:
-            if first:
+            if not yielded:
                 raise _Retryable("NVIDIA timed out", None, None) from None
             raise NimError("NVIDIA timed out mid-reply") from None
         except httpx.HTTPError as exc:
-            if first:
+            if not yielded:
                 raise _Retryable(f"Network error: {type(exc).__name__}", None, None) from None
             raise NimError(f"Connection lost mid-reply: {type(exc).__name__}") from None
+        if pending:
+            calls = tuple(
+                ToolCall(e["id"] or f"call-{i}", e["name"], e["args"] or "{}")
+                for i, e in sorted(pending.items())
+                if e["name"]
+            )
+            if calls:
+                yield ToolCalls(calls)
         log.info("turn_total=%.3fs", time.monotonic() - started)
 
 
@@ -197,8 +276,8 @@ def _parse_retry_after(value: str | None) -> float | None:
         return None
 
 
-def _parse_sse_line(line: str):
-    """Return a text delta, _DONE, or None for lines to skip."""
+def _parse_delta(line: str):
+    """Return the delta dict from one SSE line, _DONE, or None for lines to skip."""
     if not line.startswith("data:"):
         return None
     data = line[5:].strip()
@@ -211,5 +290,4 @@ def _parse_sse_line(line: str):
     choices = chunk.get("choices") or []
     if not choices:
         return None
-    # Reasoning tokens (reasoning_content) are intentionally ignored: only final text.
-    return (choices[0].get("delta") or {}).get("content") or None
+    return choices[0].get("delta") or None

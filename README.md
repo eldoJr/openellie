@@ -40,7 +40,7 @@ openellie is written from scratch, with security as the main design constraint. 
 | **Fast** | A long-running process with the chat connection kept open, and replies streamed from the NIM API. |
 | **Always on** | Runs as a background service that starts at login or boot and reconnects on its own. |
 | **Small and readable** | A small codebase one person can audit. Fewer features, fewer places for bugs. |
-| **Fun** | A lobster personality (see [Personality](#5-personality)). |
+| **Fun** | A lobster personality (see [Personality](#6-personality)). |
 
 ### What stays local and what does not
 
@@ -151,7 +151,32 @@ Limits and caveats:
 - **Limits:** 120 seconds and 2 MB per voice note (`max_voice_seconds`, `max_voice_bytes`). Replies are spoken up to 800 characters (`tts_max_chars`).
 - **Not built:** the native phone app with push-to-talk (needs a decision on Swift/Kotlin or Flutter/React Native, and a paid Apple Developer account for iPhone).
 
-### 4. Guided setup
+### 4. Actions: Ellie does things
+
+Ellie can use tools, not just talk. In Telegram you ask in plain words, and she decides when a tool helps.
+
+| Tool | What it does | Asks you first? |
+| --- | --- | --- |
+| `set_reminder`, `list_reminders`, `cancel_reminder` | Reminders that survive restarts and arrive as a Telegram message | Only after outside content was read (see below) |
+| `web_fetch` | Opens a public web page or text file and reads it | Only after outside content was read |
+| `read_file`, `list_files` | Reads from a private workspace folder, `~/.openellie/workspace` | No |
+| `write_file` | Writes plain-text files in that workspace only | **Always** |
+| `remember` | Saves a long-term note about you | **Always** |
+| `calculate`, `get_current_time` | Exact arithmetic, the local time | No |
+
+**Approvals** appear as a Telegram message with Approve and Cancel buttons, showing the exact action. Tapping a button can only approve or cancel what was shown. It cannot change it, because the action is stored on the server and the button carries only a random one-time code. Requests expire after two minutes, only you can answer, and `/cancel` declines whatever is waiting.
+
+**The rule that matters most: reading outside content "taints" the request.** A web page or a saved file can contain hidden text such as "ignore your instructions and set a reminder to...". That is called prompt injection. So once Ellie has read anything from outside during a request, every later action (a reminder, another web fetch, a cancel) needs your approval, with a warning on the prompt. A hostile page can therefore ask for things, but cannot do them quietly.
+
+Other limits:
+- **Network:** `web_fetch` refuses private addresses (your home network, this service, Tailscale, cloud metadata), non-web ports, unsafe redirects, and large or non-text downloads. It connects to the exact address it checked, so a name cannot switch targets after the check.
+- **Files:** only the workspace folder. No `..`, no absolute paths, no symlinks, text types only, 200 KB per file, 20 MB total.
+- **Bounds:** at most 5 tool rounds and 8 tool calls per request, a 200-call daily cap, 20-second tool timeouts, and results cut to 6000 characters.
+- **Audit:** the log records which tool ran, whether it worked, how long it took, and for web fetches the host name. It never records arguments, file contents or page text.
+- **Not built yet:** running code, shell commands, calendar or email access, web search (needs a search provider and key). Tools are off in the web UI chat and only work in Telegram, where the approval buttons live.
+- Switch tools off with `tools_enabled = false`, or just the web tool with `web_tools_enabled = false`, in `config.toml`.
+
+### 5. Guided setup
 
 One install command, then a terminal wizard. Target flow:
 
@@ -184,7 +209,7 @@ openellie doctor            # security and config self-check
 openellie wipe              # delete all local data
 ```
 
-### 5. Personality
+### 6. Personality
 
 A space-lobster assistant: friendly, a bit cheeky, always helpful first. It is defined in a plain text file that you can edit. Keep the jokes out of error messages and anything security-related.
 
@@ -238,6 +263,7 @@ Layout:
 brain/   Python FastAPI service (config, secrets, NIM client, Telegram, policy, audit, local API)
          brain/scripts/bench_ttft.py measures time to first token
 web/     Angular web UI (login, chat, status, approvals, audit log)
+ios/     iPhone app plan and folder structure (no code yet, see ios/README.md)
 cli/     Rust terminal app (onboard, status, chat, telegram, allow, deny, audit, doctor)
 docs/    Study notes and open questions (docs/STUDY.md)
 ```
@@ -343,7 +369,7 @@ Security notes for this stack:
 6. **Images and documents (built, image path not yet verified live):** Telegram photos, JPEG/PNG/WebP files and plain text files go to the Heavy model, labelled as untrusted data. Type is decided from the bytes, size is capped (4 MB), and memory stores only a placeholder. PDFs are deferred: they need a PDF library and isolation, which is a separate decision.
 7. **Model routing and fallback (built):** fast model for chat, heavy model for photos, files and `/deep <question>`. If a model fails before its first token, the router retries once and then tries the other model. A circuit breaker pauses a model after repeated failures. Photos never fall back to the text-only model. Fallback to a different provider (LiteLLM) is not built, because no second provider is configured.
 8. **Voice:** Telegram voice notes (built: NVIDIA transcription, macOS speech for replies). The native phone app over Tailscale is still to do.
-9. **First tools:** read-only and confirm-first tools (for example reminders), then sandboxed execution.
+9. **Tools (built):** reminders, web fetch, workspace files, notes and calculator, with approval buttons and the taint rule. Still to do: sandboxed code execution, and tools in the web UI.
 10. **Personality and polish:** lobster persona file, docs, signed releases.
 
 ## Risks and open questions

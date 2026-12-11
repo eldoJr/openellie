@@ -293,3 +293,44 @@ async def test_deep_counts_toward_the_heavy_daily_cap(tmp_path):
     assert "Daily limit for photos, files and /deep" in fake.sent("sendMessage")[-1]["text"]
     await bot.handle_update(msg(OWNER, text="normal chat still works"))
     assert calls[-1] == FAST
+
+
+# ----- tool-aware turns -----
+
+
+class TurnNim(FakeNim):
+    """FakeNim that also supports stream_turn, yielding events."""
+
+    async def stream_turn(self, messages, *, tools=None, model=None, max_retries=None, **options):
+        from openellie.nim import TextDelta, ToolCall, ToolCalls
+
+        self.calls.append({"model": model, "max_retries": max_retries, "tools": tools, **options})
+        queue = self.script.get(model, [])
+        behaviour = queue.pop(0) if len(queue) > 1 else (queue[0] if queue else "ok")
+        if isinstance(behaviour, NimError):
+            raise behaviour
+        if behaviour == "tool":
+            yield ToolCalls((ToolCall("c1", "get_current_time", "{}"),))
+        elif behaviour != "empty":
+            yield TextDelta("answer")
+
+
+async def test_turn_passes_tools_and_falls_back_like_reply():
+    from openellie.nim import TextDelta, ToolCalls
+
+    nim = TurnNim({FAST: [busy()], HEAVY: ["tool"]})
+    r = ModelRouter(nim, Settings(), AuditLog(None), clock=Clock())
+    turn = r.turn(MESSAGES, tools=[{"type": "function"}])
+    events = [e async for e in turn]
+    assert isinstance(events[0], ToolCalls) and turn.model == HEAVY and turn.fell_back_from == FAST
+    assert all(c["tools"] == [{"type": "function"}] for c in nim.calls)
+    assert [c["model"] for c in nim.calls] == [FAST, HEAVY]
+    assert TextDelta("x").text == "x"
+
+
+async def test_turn_with_no_output_counts_as_a_failure():
+    nim = TurnNim({FAST: ["empty"]})
+    r = ModelRouter(nim, Settings(), AuditLog(None), clock=Clock())
+    turn = r.turn(MESSAGES)
+    [e async for e in turn]
+    assert turn.model == HEAVY

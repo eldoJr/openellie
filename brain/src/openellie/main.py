@@ -16,6 +16,7 @@ from .memory import Memory
 from .nim import NimClient
 from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_api_token
 from .telegram import TelegramBot, TelegramClient
+from .tools.reminders import ReminderStore
 
 log = logging.getLogger("openellie.main")
 
@@ -63,7 +64,14 @@ def build_app():
     tg_token = get_telegram_bot_token()
     bot = (
         TelegramBot(
-            TelegramClient(tg_token), nim, allowlist, settings, state, audit=audit, memory=memory
+            TelegramClient(tg_token),
+            nim,
+            allowlist,
+            settings,
+            state,
+            audit=audit,
+            memory=memory,
+            reminders=ReminderStore(state / "reminders.sqlite"),
         )
         if tg_token
         else None

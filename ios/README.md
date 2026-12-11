@@ -1,0 +1,150 @@
+# Ellie for iPhone: plan and report
+
+**Status: planning only. No Swift code exists yet.** This folder holds the structure and the
+decisions to make before building. Items marked ❓ are open.
+
+## 1. What the app is
+
+A thin, voice-first companion for the Ellie brain that runs on your Mac. It has no AI of its own
+and holds no NVIDIA key. It is a client of the brain's local API.
+
+Version 1 does four things:
+1. Pair with your brain once (QR code).
+2. Chat with streamed replies.
+3. Push-to-talk: speak, see the transcript, hear the answer.
+4. Approve or cancel actions Ellie wants to take (the confirmation flow for tools).
+
+Out of scope for v1: Android, iPad layout, widgets, Watch, push notifications, Siri shortcuts,
+running models on the phone.
+
+## 2. Environment checked on this Mac
+
+| Item | Result |
+| --- | --- |
+| Xcode | 27.2 (build 27B52) |
+| Swift | 6.4.2 |
+| Tailscale | not installed yet |
+| Apple Developer Program | not checked. A paid membership is needed for TestFlight and long-lived installs on a device. Free provisioning installs expire after a short period (historically 7 days). The price could not be confirmed from Apple's site here, so check developer.apple.com/programs. ❓ |
+
+## 3. Architecture
+
+```
+iPhone                                        Your Mac
+┌────────────────────────┐   HTTPS over     ┌──────────────────────────┐
+│ SwiftUI app            │   Tailscale      │ tailscale serve (HTTPS)  │
+│  └ EllieKit (package)  │ ───────────────▶ │  └▶ 127.0.0.1:8787       │
+│     BrainClient        │                  │     Ellie brain          │
+│     Keychain device    │ ◀─── SSE ─────── │     (FastAPI, loopback)  │
+│     token              │                  └──────────────────────────┘
+│  Speech (on device)    │
+└────────────────────────┘
+```
+
+Decisions and reasons:
+
+| Topic | Choice | Why |
+| --- | --- | --- |
+| UI | SwiftUI, iOS 18 or later ❓ minimum version | Current Apple stack, least code |
+| Concurrency | Swift Concurrency (`async`/`await`, actors) | `URLSession.bytes(for:)` streams the brain's SSE replies directly |
+| Structure | All logic in a Swift package (`EllieKit`), app target is screens only | `swift test` runs on the Mac without a simulator, so tests are fast |
+| Dependencies | None to start (Foundation, Security, Speech, AVFoundation, SwiftUI) | Smaller supply-chain risk, matches the project's rule |
+| Network path | Tailscale on both devices, brain stays on loopback, `tailscale serve` exposes it as HTTPS inside the tailnet | No open router ports. iOS requires HTTPS by default (App Transport Security), and `tailscale serve` provides a real certificate |
+| Speech to text | On-device `SFSpeechRecognizer` with on-device recognition required, text then goes to the existing `/v1/chat` | Audio never leaves the phone, instant transcript, many languages (the brain's omni model is English only). No new brain endpoint |
+| Text to speech | `AVSpeechSynthesizer` on the phone | Free, private, works offline |
+| Auth | Per-device token from a one-time pairing code, stored in the Keychain | Revocable per phone. The brain's single API token is too broad to put on a phone |
+
+### Speech: alternatives considered
+
+| Option | Pros | Cons |
+| --- | --- | --- |
+| **On-device recognition (chosen)** | Private, fast, multilingual, no brain changes | Quality varies by language and device |
+| Upload audio to brain, brain transcribes with NVIDIA | Same engine as Telegram voice notes | Audio leaves the phone, English only, needs a new endpoint, slower |
+| Mac `say` voice streamed back | Same voice as Telegram | Needs audio streaming back, more brain work |
+
+## 4. Folder structure
+
+```
+ios/
+├── README.md                      this report
+├── EllieKit/                      Swift package, all logic, testable on the Mac
+│   ├── Sources/EllieKit/
+│   │   ├── API/                   BrainClient, SSE parser, endpoint and model types
+│   │   ├── Auth/                  pairing, device token, Keychain store
+│   │   ├── Chat/                  conversation state, streaming, approval requests
+│   │   ├── Voice/                 recognizer, synthesizer, audio session, push-to-talk
+│   │   ├── Settings/              server address, preferences
+│   │   └── Support/               redacting logger, helpers
+│   └── Tests/EllieKitTests/
+├── App/                           SwiftUI app target (screens only)
+│   ├── Ellie/
+│   │   ├── Features/{Onboarding,Chat,Voice,Approvals,Settings}/
+│   │   └── Resources/             assets, localisation, privacy manifest
+│   ├── EllieTests/
+│   └── EllieUITests/
+├── Config/                        xcconfig, entitlements, Info.plist notes
+└── scripts/                       test, lint, build helpers
+```
+
+The Xcode project and `Package.swift` are not created yet. ❓ Create the Xcode project in the
+Xcode app, or generate it with a tool such as XcodeGen. Suggestion: the Xcode app, to avoid an extra
+tool, since the project file is small when logic lives in the package.
+
+## 5. What the brain must add first
+
+Today the brain accepts one API token and rejects any host other than localhost. The app needs:
+
+| Change in the brain | Why |
+| --- | --- |
+| `allowed_hosts` setting (the `*.ts.net` name of the Mac) | The current Host check would reject the request that arrives through `tailscale serve`. Keep the check, extend its list |
+| `openellie pair` command that prints a QR code with the server URL and a one-time code (expires in minutes, single use) | First-time trust without typing secrets on a phone |
+| `POST /v1/pair` exchanges the code for a **device token** (stored hashed in the brain) | One token per phone |
+| `GET /v1/devices`, `DELETE /v1/devices/{id}`, `openellie devices` | See and revoke phones |
+| Per-device rate limit and audit events (`device_paired`, `device_revoked`) | Same controls as for Telegram users |
+| Approval endpoints for tool confirmations (`GET /v1/approvals`, `POST /v1/approvals/{id}`) | So the phone can approve actions. Lands with the tools work |
+| Accept the device token on `/v1/chat`, `/v1/chat/history` | The app's only data routes |
+
+Not needed for v1: a new voice endpoint, push notifications.
+
+## 6. API contract the app will use
+
+| Route | Use |
+| --- | --- |
+| `POST /v1/pair` | Exchange the one-time code for a device token |
+| `GET /v1/ping` | Check the token still works |
+| `POST /v1/chat` (SSE) | Send text, receive `data: {"delta": "..."}` events, then `data: [DONE]`. An `event: error` carries a message |
+| `GET /v1/chat/history`, `DELETE /v1/chat/history` | Restore and clear the conversation |
+| `GET /v1/approvals`, `POST /v1/approvals/{id}` | Pending tool actions: approve or cancel |
+
+## 7. Security checklist
+
+- Device token in the Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Never in `UserDefaults`, logs or the URL.
+- Optional Face ID or passcode gate (`LocalAuthentication`) before the app shows the conversation. ❓
+- HTTPS only. No App Transport Security exceptions.
+- Redacting logger: no tokens, no message text in logs.
+- Request on-device speech recognition only (`requiresOnDeviceRecognition = true`). If a language has no on-device model, say so instead of silently sending audio to Apple.
+- Privacy manifest and usage strings (`NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`, `NSCameraUsageDescription` for the QR scan) written in plain language.
+- "Forget this device" wipes the Keychain item and local history, and tells the brain to revoke the token.
+- No analytics or crash-reporting SDKs.
+
+## 8. Milestones
+
+| # | Milestone | Needs |
+| --- | --- | --- |
+| 1 | Brain: `allowed_hosts`, pairing, device tokens, `openellie pair` | Python and Rust work, Tailscale set up |
+| 2 | `EllieKit`: `BrainClient`, SSE parser, Keychain store, tests | Xcode |
+| 3 | App: onboarding (QR), chat screen with streaming | Real iPhone or simulator |
+| 4 | Voice: push-to-talk, on-device transcript, spoken replies | Real iPhone (the simulator microphone is unreliable) |
+| 5 | Approvals screen | Tool confirmation work in the brain |
+| 6 | Hardening: Face ID gate, device revocation, accessibility pass (VoiceOver, Dynamic Type) | |
+| 7 | TestFlight | Paid Apple Developer membership |
+
+## 9. Open decisions and unverified items
+
+- ❓ Minimum iOS version (iOS 18 suggested, so the newest APIs are available).
+- ❓ Apple Developer membership: buy it, or use free provisioning at first (installs expire).
+- ❓ Tailscale: install on the Mac and phone, then confirm that `tailscale serve` issues a certificate for the Mac's `*.ts.net` name. Not tested here.
+- ❓ On-device speech quality for your language. Needs a real device test.
+- ❓ Spoken replies: the iOS system voice, or the Mac's voice streamed back later.
+- ❓ Face ID gate on or off.
+- Android was in your first request. Swift covers iPhone only. An Android app would be a separate Kotlin project, or a rewrite in a cross-platform tool. Not planned yet.
+- Not verified: APIs named here (`requiresOnDeviceRecognition`, `URLSession.bytes`) are from general knowledge of Apple's frameworks. Check them against Xcode 27's documentation when building.

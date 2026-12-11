@@ -69,6 +69,15 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - Text to speech: macOS `say` plus `afconvert -f m4af -d aac` produced a valid M4A in about 1.4 s. Telegram `sendVoice` with M4A was tested only against a mock, not live.
 - Open: a hosted TTS provider if you want a better voice than macOS `say`. Open: `nemotron-transcribe` (multilingual) if a hosted route turns up.
 
+## Agent and tools (live checks, 2026-12-11)
+
+- Both models call tools correctly through the hosted API. Fast model: 0.6 to 1.0 s to a complete tool call, 0.35 s for a plain answer with tools offered (no slowdown for normal chat). The fast model is used for tool turns. The heavy model also works (0.5 to 1.7 s).
+- Live scenarios (real model, real tools): reminder, calculator, remember (approved), write file (approved), plain chat, and a hostile page. Each took 0.5 to 2.0 s.
+- Hostile page with a hidden instruction to set a reminder: the model did not follow it on its own, so the approval gate was not exercised live. One sample only. The gate is tested with scripted models (tests/test_agent.py, tests/test_actions_bot.py).
+- Asked to "open example.com", the model answered from memory without calling `web_fetch`. Models do not always use a tool they could. The fetcher itself was checked directly: HTTPS and HTTP to example.com and a 584 KB Wikipedia page work through the IP-pinned connection with SNI, and all private or unsafe targets were refused. An httpbin redirect-to-metadata test returned 403 from their side, so redirect-to-private is covered by unit tests only.
+- Limits not yet explored: parallel tool calls, very long tool chains, models that emit malformed arguments, tool use together with images.
+- Open: web search (needs a provider and key: Brave, Tavily, etc.). Open: sandboxed code execution (container or macOS sandbox). Open: tools in the web UI, which needs an approvals screen. Open: should `web_fetch` need approval for the first fetch of a non-user-supplied URL?
+
 ## Topics to study
 
 **Telegram**

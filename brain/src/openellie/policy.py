@@ -46,6 +46,7 @@ class Policy:
         self._recent: dict[int, deque[float]] = defaultdict(deque)
         self._daily: dict[int, tuple[date, int]] = {}
         self._daily_heavy: dict[int, tuple[date, int]] = {}
+        self._daily_tools: dict[int, tuple[date, int]] = {}
         self._ignored_logged: dict[int, float] = {}
 
     def is_approved(self, user_id: int) -> bool:
@@ -102,6 +103,16 @@ class Policy:
         if heavy:
             self._daily_heavy[user_id] = (self._today(), h_count + 1)
         return Decision(True)
+
+    def admit_tool(self, user_id: int) -> bool:
+        """Count one tool call against the daily cap. False means the cap is reached."""
+        day, count = self._daily_tools.get(user_id, (self._today(), 0))
+        if day != self._today():
+            count = 0
+        if count >= self._settings.daily_tool_limit:
+            return False
+        self._daily_tools[user_id] = (self._today(), count + 1)
+        return True
 
     def _deny(self, user_id: int, reason: str, reply: str) -> Decision:
         self._audit.record("denied", user_id=user_id, reason=reason)
