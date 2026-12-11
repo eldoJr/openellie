@@ -277,6 +277,7 @@ openellie allowed           # list approved users
 openellie deny <id>         # remove a user
 openellie audit             # recent events (who, what kind, sizes; never message text)
 openellie doctor            # check permissions, bind address, Keychain and service health
+openellie service install   # start the brain (and SearXNG) at login, restart on crash
 ```
 
 Layout:
@@ -349,7 +350,20 @@ Use the web UI for what it is built for. Streamlit was mentioned as an option, b
 
 A laptop is not a server, so "always on" needs care.
 
-- **Sleep:** the assistant is offline when the Mac sleeps, is shut down, or has the lid closed without power and a display. Use `launchd` to start at login and restart on crash, and `caffeinate` or Energy settings to prevent sleep while on power.
+**Start at login (built).** `openellie service install` registers the brain, and SearXNG if it is installed, as macOS LaunchAgents. They start when you log in, restart within seconds if they crash, and write logs to `~/.openellie/logs` (owner-only, rotated at install when over 10 MB).
+
+```bash
+# stop the brain running in your terminal first (Ctrl+C): install refuses while the port is busy
+openellie service install     # run inside the openellie folder, or pass --repo <path>
+openellie service status      # running, pid, last exit code
+openellie service logs        # end of the brain log (--searxng for the search log, -n 200 for more)
+openellie service restart     # after changing config.toml
+openellie service uninstall   # stop and remove; logs are kept
+```
+
+The service files (`~/Library/LaunchAgents/ai.openellie.brain.plist` and `ai.openellie.searxng.plist`) hold paths only, no secrets: the brain reads its keys from the Keychain. They point at this folder, so run `install` again if you move it. `telegram_enabled = false` in `config.toml` runs the brain without the bot.
+
+- **Sleep:** the assistant is offline when the Mac sleeps, is shut down, or has the lid closed without power and a display. Use `caffeinate` or Energy settings to prevent sleep while on power. Not automated yet.
 - **Offline gaps:** Telegram holds undelivered messages for a limited time, and the bot picks them up when it reconnects. Replies can be late after a long sleep.
 - **Network changes:** the bot reconnects after Wi-Fi changes, which long polling handles on its own.
 - **Disk encryption:** turn on FileVault, since conversations and the keychain live on the laptop.

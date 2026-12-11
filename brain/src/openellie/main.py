@@ -83,7 +83,7 @@ def build_app():
     if expired:
         log.info("pruned %d messages older than %d days", expired, settings.memory_retention_days)
     allowlist = Allowlist(state / "telegram_allowlist.json")
-    tg_token = get_telegram_bot_token()
+    tg_token = get_telegram_bot_token() if settings.telegram_enabled else None
     bot = (
         TelegramBot(
             TelegramClient(tg_token),
@@ -99,7 +99,9 @@ def build_app():
         if tg_token
         else None
     )
-    if bot is None:
+    if not settings.telegram_enabled:
+        log.info("Telegram is switched off in config.toml (telegram_enabled = false)")
+    elif bot is None:
         log.info("No Telegram bot token found. Telegram is off. Run: openellie telegram")
     elif not allowlist.allowed():
         log.warning(

@@ -34,3 +34,21 @@ def test_api_token_is_persisted_with_0600(tmp_path):
 def test_redact():
     assert "abc" not in redact("key=abc and nvapi-ZZZZZZZZZZ", "abc")
     assert "nvapi-ZZZZ" not in redact("nvapi-ZZZZZZZZZZ")
+
+
+def test_telegram_can_be_switched_off_without_touching_the_keychain(tmp_path, monkeypatch):
+    from openellie import main
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.toml").write_text("telegram_enabled = false\n")
+    monkeypatch.setenv("OPENELLIE_HOME", str(home))
+    monkeypatch.setattr(main, "get_nvidia_api_key", lambda: None)
+    monkeypatch.setattr(main, "make_sandbox", lambda settings, state: None)
+
+    def must_not_be_called():
+        raise AssertionError("the Telegram token must not be read when Telegram is off")
+
+    monkeypatch.setattr(main, "get_telegram_bot_token", must_not_be_called)
+    settings, _app = main.build_app()
+    assert settings.telegram_enabled is False

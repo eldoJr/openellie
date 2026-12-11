@@ -103,6 +103,13 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - `scripts/searxng.sh` was tested from scratch into a temporary home: install, start, real query, loopback only.
 - Open: run SearXNG as a `launchd` service so it starts with the Mac. Open: tune engines (drop unreliable ones, add privacy-friendly ones). Open: AGPL obligations if Ellie ever offers SearXNG to other people over a network (personal use on your own Mac is not affected).
 
+## Background services (live checks, 2026-12-11)
+
+- `openellie service` writes LaunchAgent plists (checked with `plutil -lint`, mode 0644, which launchd requires), and loads them with `launchctl bootstrap gui/<uid>`. KeepAlive restarts only on a non-zero exit or a crash, at most every 30 s (ThrottleInterval). Umask 077 keeps log files private.
+- Tested end to end under separate test labels, a test home and test ports, so the real setup was not touched: install refused while the port was busy and left nothing behind; both services came up in under 2 s; **the NVIDIA key loaded from the Keychain under launchd with no prompt**; a chat went through to NVIDIA and back; SearXNG answered; after `kill -9` launchd started a new brain (`runs = 2`) and health was OK; `restart` gave new PIDs; `uninstall` left no ports, no labels and no plist files.
+- Not tested: a real log-out and log-in or a reboot (RunAtLoad is what makes that work), the Telegram bot under launchd (off in the test to avoid two bots polling the same token), and the code-sandbox self-test under launchd.
+- Open: logs rotate only at install, so a long-running brain's log grows until the next install. A size-based rotation inside the brain is the fix. Open: preventing sleep on power (`caffeinate -s` as a third agent, or a `pmset` setting). Open: a config error makes the brain exit with code 2 and launchd retries every 30 s, which repeats the error in the log.
+
 ## Topics to study
 
 **Telegram**

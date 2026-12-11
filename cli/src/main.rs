@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
+mod service;
+
 const KEYCHAIN_SERVICE: &str = "openellie";
 const NVIDIA_ACCOUNT: &str = "nvidia_api_key";
 const TELEGRAM_ACCOUNT: &str = "telegram_bot_token";
@@ -69,6 +71,36 @@ enum Command {
     },
     /// Check your setup for common security and configuration problems
     Doctor,
+    /// Run the brain (and SearXNG) in the background, starting at login
+    Service {
+        #[command(subcommand)]
+        action: ServiceCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServiceCommand {
+    /// Install and start the background services (replaces an earlier install)
+    Install {
+        /// The openellie folder (default: the one you are in)
+        #[arg(long)]
+        repo: Option<PathBuf>,
+    },
+    /// Stop and remove the background services
+    Uninstall,
+    /// Show whether the services are running
+    Status,
+    /// Restart the running services, for example after changing config.toml
+    Restart,
+    /// Show the end of a service log
+    Logs {
+        /// Number of lines
+        #[arg(short = 'n', long, default_value_t = 50)]
+        lines: usize,
+        /// Show the SearXNG log instead of the brain log
+        #[arg(long)]
+        searxng: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -83,6 +115,13 @@ fn main() -> ExitCode {
         Command::Allowed => allowed(),
         Command::Audit { limit } => audit(limit),
         Command::Doctor => doctor(),
+        Command::Service { action } => service::run(match action {
+            ServiceCommand::Install { repo } => service::Action::Install { repo },
+            ServiceCommand::Uninstall => service::Action::Uninstall,
+            ServiceCommand::Status => service::Action::Status,
+            ServiceCommand::Restart => service::Action::Restart,
+            ServiceCommand::Logs { lines, searxng } => service::Action::Logs { lines, searxng },
+        }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

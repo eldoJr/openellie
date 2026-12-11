@@ -61,6 +61,7 @@ class Settings:
     max_attachment_bytes: int = 4_000_000
     max_text_attachment_chars: int = 20_000
     daily_heavy_limit: int = 50
+    telegram_enabled: bool = True
     tools_enabled: bool = True
     code_tools_enabled: bool = True
     code_confirm: str = "always"  # or "when_tainted" to skip the prompt for plain requests
