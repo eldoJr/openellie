@@ -15,6 +15,7 @@ from .allowlist import Allowlist
 from .api import create_app
 from .audit import AuditLog
 from .config import ConfigError, ensure_state_dir, load_settings, state_dir
+from .devices import DeviceStore
 from .memory import Memory
 from .nim import NimClient
 from .persona import Persona
@@ -135,6 +136,7 @@ def build_app():
         workspace=state / "workspace",
         sandbox=sandbox,
         search=search,
+        devices=DeviceStore(state / "devices.json"),
     )
 
 

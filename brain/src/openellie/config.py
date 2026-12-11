@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
@@ -89,6 +91,11 @@ class Settings:
     breaker_failures: int = 2
     breaker_cooldown_s: float = 60.0
     allowed_origins: tuple[str, ...] = field(default_factory=tuple)
+    # The brain's HTTPS address for paired phones, e.g. https://mac.tail1234.ts.net
+    # (from `tailscale serve`). Its host name is accepted by the Host check.
+    public_url: str = ""
+    # More Host names to accept besides localhost. Keep this short.
+    allowed_hosts: tuple[str, ...] = field(default_factory=tuple)
 
     def validate(self) -> None:
         if not _is_loopback(self.host) and os.environ.get("OPENELLIE_ALLOW_PUBLIC_BIND") != "1":
@@ -113,14 +120,36 @@ class Settings:
             raise ConfigError("spoken_replies must be auto, always or never")
         if not 1 <= self.port <= 65535:
             raise ConfigError("port must be between 1 and 65535")
+        if self.public_url:
+            parts = urlsplit(self.public_url)
+            if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/"):
+                raise ConfigError(
+                    "public_url must be a plain https:// address, e.g. https://mac.tail1234.ts.net"
+                )
+        for host in self.allowed_hosts:
+            if not _HOST_NAME.fullmatch(host):
+                raise ConfigError(f"allowed_hosts: {host!r} is not a host name")
+
+    def extra_hosts(self) -> set[str]:
+        """Host names accepted besides localhost: allowed_hosts and public_url's host."""
+        hosts = {h.lower() for h in self.allowed_hosts}
+        if self.public_url:
+            hosts.add((urlsplit(self.public_url).hostname or "").lower())
+        return hosts - {""}
+
+
+_HOST_NAME = re.compile(
+    r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
+)
+LIST_SETTINGS = ("allowed_origins", "allowed_hosts")
 
 
 def _check_type(key: str, value: object) -> None:
     """Each setting must have the type of its default, so a typo like port = "88" fails
     here with a clear message instead of crashing the brain later."""
-    if key == "allowed_origins":
+    if key in LIST_SETTINGS:
         if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
-            raise ConfigError("allowed_origins must be a list of strings")
+            raise ConfigError(f"{key} must be a list of strings")
         return
     expected = type(Settings.__dataclass_fields__[key].default)
     ok = isinstance(value, expected)
@@ -147,8 +176,9 @@ def load_settings(path: Path | None = None) -> Settings:
         raise ConfigError(f"Unknown config keys: {sorted(unknown)}")
     for key, value in data.items():
         _check_type(key, value)
-    if "allowed_origins" in data:
-        data["allowed_origins"] = tuple(data["allowed_origins"])
+    for key in LIST_SETTINGS:
+        if key in data:
+            data[key] = tuple(data[key])
     settings = Settings(**data)
     settings.validate()
     return settings

@@ -44,7 +44,7 @@ Decisions and reasons:
 
 | Topic | Choice | Why |
 | --- | --- | --- |
-| UI | SwiftUI, iOS 18 or later ❓ minimum version | Current Apple stack, least code |
+| UI | SwiftUI, iOS 18 or later (your iPhone runs 18.7) | Current Apple stack, least code |
 | Concurrency | Swift Concurrency (`async`/`await`, actors) | `URLSession.bytes(for:)` streams the brain's SSE replies directly |
 | Structure | All logic in a Swift package (`EllieKit`), app target is screens only | `swift test` runs on the Mac without a simulator, so tests are fast |
 | Dependencies | None to start (Foundation, Security, Speech, AVFoundation, SwiftUI) | Smaller supply-chain risk, matches the project's rule |
@@ -105,11 +105,22 @@ Today the brain accepts one API token and rejects any host other than localhost.
 
 Not needed for v1: a new voice endpoint, push notifications.
 
+### Built (milestone 1)
+
+- `public_url` in `config.toml` (the `https://...ts.net` address); its host joins the Host check. `allowed_hosts` adds more names.
+- `openellie pair` prints a QR code with `openellie://pair?url=...&code=...` and waits until the phone pairs. The code is 24 random characters, single use, valid 5 minutes, burned after 5 wrong guesses; `POST /v1/pair` also allows only 10 attempts a minute.
+- Device tokens: 32 random bytes, only a SHA-256 hash is stored in `~/.openellie/devices.json` (0600), at most 10 devices.
+- A device token can use ping, status, chat, chat history and approvals. It gets 403 on Telegram access, the audit log, pairing and device management. `DELETE /v1/devices/self` lets a phone forget itself.
+- `openellie devices` lists phones, `openellie devices remove <id>` revokes one. Audit events: `pairing_started`, `pairing_failed`, `device_paired`, `device_revoked`.
+- Not yet: a separate rate limit per device. Phones share the web chat's limits and conversation.
+
 ## 6. API contract the app will use
 
 | Route | Use |
 | --- | --- |
-| `POST /v1/pair` | Exchange the one-time code for a device token |
+| `POST /v1/pair` | Body `{code, name}`, no token. Returns `{device: {id, name, ...}, token}` once |
+| `DELETE /v1/devices/self` | Forget this device |
+| `GET /v1/status` | Models, tools, pending approvals |
 | `GET /v1/ping` | Check the token still works |
 | `POST /v1/chat` (SSE) | Send text, receive `data: {"delta": "..."}` events, then `data: [DONE]`. An `event: error` carries a message |
 | `GET /v1/chat/history`, `DELETE /v1/chat/history` | Restore and clear the conversation |
@@ -130,7 +141,7 @@ Not needed for v1: a new voice endpoint, push notifications.
 
 | # | Milestone | Needs |
 | --- | --- | --- |
-| 1 | Brain: `allowed_hosts`, pairing, device tokens, `openellie pair` | Python and Rust work, Tailscale set up |
+| 1 | Brain: `allowed_hosts`, pairing, device tokens, `openellie pair` (**done**) | Python and Rust work, Tailscale set up |
 | 2 | `EllieKit`: `BrainClient`, SSE parser, Keychain store, tests | Xcode |
 | 3 | App: onboarding (QR), chat screen with streaming | Real iPhone or simulator |
 | 4 | Voice: push-to-talk, on-device transcript, spoken replies | Real iPhone (the simulator microphone is unreliable) |
@@ -140,11 +151,11 @@ Not needed for v1: a new voice endpoint, push notifications.
 
 ## 9. Open decisions and unverified items
 
-- ❓ Minimum iOS version (iOS 18 suggested, so the newest APIs are available).
-- ❓ Apple Developer membership: buy it, or use free provisioning at first (installs expire).
+- Decided: iOS 18 minimum. Tested on your iPhone only, no Simulator.
+- Decided: free provisioning (Xcode Personal Team). Installs expire after 7 days; reinstall from Xcode. No push notifications, so approval alerts stay in Telegram.
 - ❓ Tailscale: install on the Mac and phone, then confirm that `tailscale serve` issues a certificate for the Mac's `*.ts.net` name. Not tested here.
 - ❓ On-device speech quality for your language. Needs a real device test.
 - ❓ Spoken replies: the iOS system voice, or the Mac's voice streamed back later.
-- ❓ Face ID gate on or off.
+- Decided: Face ID on, when the app opens and before approving an action.
 - Android was in your first request. Swift covers iPhone only. An Android app would be a separate Kotlin project, or a rewrite in a cross-platform tool. Not planned yet.
 - Not verified: APIs named here (`requiresOnDeviceRecognition`, `URLSession.bytes`) are from general knowledge of Apple's frameworks. Check them against Xcode 27's documentation when building.

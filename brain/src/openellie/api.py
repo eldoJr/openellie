@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import hmac
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from .allowlist import Allowlist
 from .approvals import ApprovalCenter
 from .audit import AuditLog
 from .config import Settings
+from .devices import Device, DeviceStore, PairingError
 from .memory import Memory
 from .nim import NimClient
 from .persona import Persona
@@ -68,6 +70,14 @@ class DecisionRequest(BaseModel):
     approve: bool
 
 
+class PairRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    name: str = Field(default="iPhone", max_length=200)
+
+
+PAIR_ATTEMPTS_PER_MINUTE = 10
+
+
 def create_app(
     settings: Settings,
     api_token: str,
@@ -82,6 +92,7 @@ def create_app(
     workspace: Path | None = None,
     sandbox: object | None = None,
     search: object | None = None,
+    devices: DeviceStore | None = None,
 ) -> FastAPI:
     """`workspace` turns on tools in the web chat (they need the private workspace folder)."""
     router = ModelRouter(nim, settings, audit) if nim else None
@@ -130,6 +141,10 @@ def create_app(
     )
     bearer = HTTPBearer(auto_error=False)
     # The UI is served from this same origin, so its own address is always allowed.
+    # Paired phones reach the brain through `tailscale serve`, which sends the Mac's
+    # *.ts.net name as Host. Only names from config.toml are added.
+    allowed_hosts = ALLOWED_HOSTS | settings.extra_hosts()
+    pair_attempts: list[float] = []
     allowed_origins = set(settings.allowed_origins) | {
         f"http://127.0.0.1:{settings.port}",
         f"http://localhost:{settings.port}",
@@ -138,7 +153,7 @@ def create_app(
     @app.middleware("http")
     async def guard(request: Request, call_next):
         # Host check: stops DNS-rebinding, where a hostile site resolves its name to 127.0.0.1.
-        if _hostname(request.headers.get("host", "")) not in ALLOWED_HOSTS:
+        if _hostname(request.headers.get("host", "")).lower() not in allowed_hosts:
             return JSONResponse({"detail": "invalid host"}, status_code=400)
         # Origin check: blocks browsers on other sites. Non-browser clients send no Origin.
         origin = request.headers.get("origin")
@@ -162,10 +177,25 @@ def create_app(
 
     def require_token(
         creds: HTTPAuthorizationCredentials | None = Depends(bearer),
-    ) -> None:
+    ) -> Device | None:
+        """Any valid caller: the main API token (returns None) or a paired device."""
         supplied = creds.credentials if creds else ""
-        if not hmac.compare_digest(supplied.encode(), api_token.encode()):
+        if hmac.compare_digest(supplied.encode(), api_token.encode()):
+            return None
+        device = devices.verify(supplied) if devices else None
+        if device is None:
             raise HTTPException(status_code=401, detail="unauthorized")
+        return device
+
+    def owner_only(caller: Device | None = Depends(require_token)) -> None:
+        """Routes that manage the brain itself: the Mac's own token only, never a phone."""
+        if caller is not None:
+            raise HTTPException(status_code=403, detail="Only the Mac can do this.")
+
+    def need_devices() -> DeviceStore:
+        if devices is None:
+            raise HTTPException(503, "device pairing unavailable")
+        return devices
 
     @app.get("/health")
     async def health() -> dict:
@@ -232,15 +262,15 @@ def create_app(
             raise HTTPException(503, "allow-list unavailable")
         return allowlist
 
-    @app.get("/v1/telegram/pending", dependencies=[Depends(require_token)])
+    @app.get("/v1/telegram/pending", dependencies=[Depends(owner_only)])
     async def telegram_pending() -> dict:
         return {"pending": need_allowlist().pending()}
 
-    @app.get("/v1/telegram/allowed", dependencies=[Depends(require_token)])
+    @app.get("/v1/telegram/allowed", dependencies=[Depends(owner_only)])
     async def telegram_allowed() -> dict:
         return {"allowed": need_allowlist().allowed()}
 
-    @app.post("/v1/telegram/allow", dependencies=[Depends(require_token)])
+    @app.post("/v1/telegram/allow", dependencies=[Depends(owner_only)])
     async def telegram_allow(body: AllowRequest) -> dict:
         need_allowlist().allow(body.user_id)
         if audit:
@@ -248,7 +278,7 @@ def create_app(
         log.info("approved telegram user %d", body.user_id)
         return {"allowed": body.user_id}
 
-    @app.delete("/v1/telegram/allow/{user_id}", dependencies=[Depends(require_token)])
+    @app.delete("/v1/telegram/allow/{user_id}", dependencies=[Depends(owner_only)])
     async def telegram_deny(user_id: int) -> dict:
         removed = need_allowlist().deny(user_id)
         if audit:
@@ -256,11 +286,62 @@ def create_app(
         log.info("removed telegram user %d", user_id)
         return {"removed": removed}
 
-    @app.get("/v1/audit", dependencies=[Depends(require_token)])
+    @app.get("/v1/audit", dependencies=[Depends(owner_only)])
     async def audit_recent(limit: int = 50) -> dict:
         if audit is None:
             raise HTTPException(503, "audit log unavailable")
         return {"events": audit.recent(limit)}
+
+    # ----- paired devices -----
+
+    @app.post("/v1/pair/start", dependencies=[Depends(owner_only)])
+    async def pair_start() -> dict:
+        code, ttl = need_devices().start_pairing()
+        if audit:
+            audit.record("pairing_started")
+        return {"code": code, "expires_in": ttl, "url": settings.public_url or None}
+
+    @app.post("/v1/pair")
+    async def pair(body: PairRequest) -> dict:
+        # No token yet: the one-time code is the proof. Guessing is capped twice over:
+        # per minute here, and per code in the store.
+        store = need_devices()
+        now = time.monotonic()
+        pair_attempts[:] = [t for t in pair_attempts if now - t < 60]
+        if len(pair_attempts) >= PAIR_ATTEMPTS_PER_MINUTE:
+            raise HTTPException(429, "Too many pairing attempts. Wait a minute.")
+        pair_attempts.append(now)
+        try:
+            device, token = store.complete_pairing(body.code, body.name)
+        except PairingError as exc:
+            if audit:
+                audit.record("pairing_failed")
+            raise HTTPException(400, str(exc)) from None
+        if audit:
+            audit.record("device_paired", device=device.id)
+        log.info("paired device %s", device.id)
+        return {"device": device.public(), "token": token}
+
+    @app.get("/v1/devices", dependencies=[Depends(owner_only)])
+    async def devices_list() -> dict:
+        return {"devices": need_devices().list()}
+
+    @app.delete("/v1/devices/self")
+    async def devices_forget_self(caller: Device | None = Depends(require_token)) -> dict:
+        """A phone's "Forget this device": it can revoke its own token, nothing else."""
+        if caller is None:
+            raise HTTPException(400, "This token is not a device token.")
+        need_devices().revoke(caller.id)
+        if audit:
+            audit.record("device_revoked", device=caller.id, by="device")
+        return {"removed": True}
+
+    @app.delete("/v1/devices/{device_id}", dependencies=[Depends(owner_only)])
+    async def devices_revoke(device_id: str) -> dict:
+        removed = need_devices().revoke(device_id)
+        if audit:
+            audit.record("device_revoked", device=device_id, existed=removed, by="terminal")
+        return {"removed": removed}
 
     if ui_dir is not None and ui_dir.is_dir():
         # Mounted last so every API route above wins. Hash routing means no SPA fallback is needed.

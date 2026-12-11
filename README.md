@@ -244,6 +244,8 @@ openellie status            # health of the service, model and Telegram
 openellie allow <telegram-id>
 openellie audit             # recent tool calls and approvals
 openellie doctor            # security and config self-check
+openellie pair              # pair a phone: one-time QR code (needs public_url, see ios/README.md)
+openellie devices           # paired phones; `openellie devices remove <id>` revokes one
 openellie wipe              # delete all local data
 ```
 

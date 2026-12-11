@@ -71,10 +71,34 @@ enum Command {
     },
     /// Check your setup for common security and configuration problems
     Doctor,
+    /// Pair a phone: show a one-time QR code for the Ellie app to scan
+    Pair {
+        /// The brain's HTTPS address for the phone (default: public_url in config.toml)
+        #[arg(long)]
+        url: Option<String>,
+        /// Swap the QR colours, if your terminal has a dark background and the phone
+        /// cannot read the code
+        #[arg(long)]
+        invert: bool,
+    },
+    /// List paired phones, or remove one
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesCommand>,
+    },
     /// Run the brain (and SearXNG) in the background, starting at login
     Service {
         #[command(subcommand)]
         action: ServiceCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum DevicesCommand {
+    /// Remove a paired phone. Its token stops working at once
+    Remove {
+        /// Device ID, from `openellie devices`
+        id: String,
     },
 }
 
@@ -125,6 +149,11 @@ fn main() -> ExitCode {
         Command::Allowed => allowed(),
         Command::Audit { limit } => audit(limit),
         Command::Doctor => doctor(),
+        Command::Pair { url, invert } => pair(url, invert),
+        Command::Devices { action } => match action {
+            None => devices(),
+            Some(DevicesCommand::Remove { id }) => remove_device(&id),
+        },
         Command::Service { action } => service::run(match action {
             ServiceCommand::Install {
                 repo,
@@ -506,6 +535,150 @@ fn allowed() -> Result<(), String> {
     Ok(())
 }
 
+// ---------- paired phones ----------
+
+/// Percent-encode a value for the pairing link (RFC 3986 unreserved characters pass).
+fn url_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The link inside the QR code. The app reads the brain address and the one-time code.
+fn pairing_link(url: &str, code: &str) -> String {
+    format!(
+        "openellie://pair?url={}&code={}",
+        url_encode(url),
+        url_encode(code)
+    )
+}
+
+fn check_phone_url(url: &str) -> Result<String, String> {
+    let url = url.trim().trim_end_matches('/');
+    let host = url.strip_prefix("https://").unwrap_or("");
+    if host.is_empty() || host.contains('/') || host.contains('@') {
+        return Err(format!(
+            "{url} is not a plain https:// address. The phone needs HTTPS, for example \
+             https://your-mac.tail1234.ts.net from `tailscale serve`."
+        ));
+    }
+    Ok(url.to_string())
+}
+
+/// Drawn with block characters. Normally dark modules are the terminal's text colour,
+/// which is right on a light background; `invert` suits a dark background.
+fn render_qr(text: &str, invert: bool) -> Result<String, String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|e| format!("QR code: {e}"))?;
+    let (dark, light) = if invert {
+        (Dense1x2::Light, Dense1x2::Dark)
+    } else {
+        (Dense1x2::Dark, Dense1x2::Light)
+    };
+    Ok(code
+        .render::<Dense1x2>()
+        .dark_color(dark)
+        .light_color(light)
+        .quiet_zone(true)
+        .build())
+}
+
+fn pair(url_flag: Option<String>, invert: bool) -> Result<(), String> {
+    let before = device_ids()?;
+    let start = brain_request(reqwest::Method::POST, "/v1/pair/start", None)?;
+    let code = start["code"]
+        .as_str()
+        .ok_or("unexpected response from brain")?;
+    let ttl = start["expires_in"].as_u64().unwrap_or(300);
+    let url = match url_flag.or_else(|| start["url"].as_str().map(str::to_string)) {
+        Some(u) => check_phone_url(&u)?,
+        None => {
+            return Err(
+                "the phone needs the brain's HTTPS address. Set public_url in \
+                 ~/.openellie/config.toml (for example the https://...ts.net address \
+                 from `tailscale serve`), restart the brain, or pass --url."
+                    .to_string(),
+            );
+        }
+    };
+    println!("{}", render_qr(&pairing_link(&url, code), invert)?);
+    println!("Scan this with the Ellie app on your phone.");
+    println!("Brain address: {url}");
+    println!("Code (if you type it instead): {code}");
+    println!(
+        "The code works once and expires in {} minutes. Waiting for the phone...",
+        ttl / 60
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(ttl);
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_secs(2));
+        let body = brain_request(reqwest::Method::GET, "/v1/devices", None)?;
+        let added = body["devices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|d| !before.contains(&d["id"].as_str().unwrap_or("").to_string()));
+        if let Some(d) = added {
+            println!(
+                "Paired: {} (device {}). Remove it any time with: openellie devices remove {}",
+                printable(d["name"].as_str().unwrap_or("phone")),
+                printable(d["id"].as_str().unwrap_or("?")),
+                printable(d["id"].as_str().unwrap_or("?")),
+            );
+            return Ok(());
+        }
+    }
+    Err("the code expired before a phone used it. Run openellie pair again.".to_string())
+}
+
+fn device_ids() -> Result<Vec<String>, String> {
+    let body = brain_request(reqwest::Method::GET, "/v1/devices", None)?;
+    Ok(body["devices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["id"].as_str().map(str::to_string))
+        .collect())
+}
+
+fn devices() -> Result<(), String> {
+    let body = brain_request(reqwest::Method::GET, "/v1/devices", None)?;
+    let list = body["devices"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        println!("No paired phones. Pair one with: openellie pair");
+        return Ok(());
+    }
+    for d in list {
+        println!(
+            "{:<10} {:<24} paired {}  last seen {}",
+            printable(d["id"].as_str().unwrap_or("?")),
+            printable(d["name"].as_str().unwrap_or("?")),
+            format_time(d["created"].as_f64().unwrap_or(0.0) as i64),
+            format_time(d["last_seen"].as_f64().unwrap_or(0.0) as i64),
+        );
+    }
+    Ok(())
+}
+
+fn remove_device(id: &str) -> Result<(), String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("{} is not a device ID", printable(id)));
+    }
+    let body = brain_request(reqwest::Method::DELETE, &format!("/v1/devices/{id}"), None)?;
+    if body["removed"].as_bool() == Some(true) {
+        println!("Removed device {id}. Its token no longer works.");
+    } else {
+        println!("No device {id}.");
+    }
+    Ok(())
+}
+
 // ---------- audit ----------
 
 fn audit(limit: u32) -> Result<(), String> {
@@ -782,6 +955,44 @@ fn chat(message: &str) -> Result<(), String> {
     }
     println!();
     Ok(())
+}
+
+#[cfg(test)]
+mod pairing_tests {
+    use super::*;
+
+    #[test]
+    fn the_pairing_link_encodes_both_values() {
+        assert_eq!(
+            pairing_link("https://mac.tail1.ts.net", "a_b-C~9"),
+            "openellie://pair?url=https%3A%2F%2Fmac.tail1.ts.net&code=a_b-C~9"
+        );
+        assert_eq!(url_encode("a&b=c d"), "a%26b%3Dc%20d");
+    }
+
+    #[test]
+    fn the_phone_address_must_be_plain_https() {
+        assert_eq!(
+            check_phone_url("https://mac.tail1.ts.net/").unwrap(),
+            "https://mac.tail1.ts.net"
+        );
+        for bad in [
+            "http://mac.ts.net",
+            "https://",
+            "https://mac.ts.net/x",
+            "https://u@mac.ts.net",
+        ] {
+            assert!(check_phone_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_qr_code_renders_for_a_real_link() {
+        let link = pairing_link("https://mac.tail1234.ts.net", &"x".repeat(24));
+        let drawn = render_qr(&link, false).unwrap();
+        assert!(drawn.lines().count() > 20);
+        assert_ne!(drawn, render_qr(&link, true).unwrap());
+    }
 }
 
 #[cfg(test)]
