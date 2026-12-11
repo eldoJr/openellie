@@ -14,6 +14,7 @@ import uvicorn
 from .allowlist import Allowlist
 from .api import create_app
 from .audit import AuditLog
+from .backup import apply_pending_restore
 from .config import ConfigError, ensure_state_dir, load_settings, state_dir
 from .devices import DeviceStore
 from .memory import Memory
@@ -78,7 +79,11 @@ def build_app():
         if key
         else None
     )
+    # Before any database is opened: apply a restore queued by `openellie restore`.
+    restored = apply_pending_restore(state)
     audit = AuditLog(state / "audit.sqlite")
+    if restored is not None:
+        audit.record("backup_restored", ok=restored["ok"])
     pruned = audit.prune(settings.audit_retention_days)
     if pruned:
         log.info("pruned %d audit events older than %d days", pruned, settings.audit_retention_days)
@@ -137,6 +142,7 @@ def build_app():
         sandbox=sandbox,
         search=search,
         devices=DeviceStore(state / "devices.json"),
+        state_dir=state,
     )
 
 

@@ -246,7 +246,9 @@ openellie audit             # recent tool calls and approvals
 openellie doctor            # security and config self-check
 openellie pair              # pair a phone: one-time QR code (needs public_url, see ios/README.md)
 openellie devices           # paired phones; `openellie devices remove <id>` revokes one
-openellie wipe              # delete all local data
+openellie backup            # back up now (`--list` shows backups); one is also made daily
+openellie restore <file>    # replace the data with a backup; current data is moved aside
+openellie wipe              # delete all local data, keys and services (asks you to type it)
 ```
 
 ### 6. Personality
@@ -441,11 +443,12 @@ Security notes for this stack:
 3. **Policy engine and audit log (built):** approval, size, per-minute and daily limits in one `Policy`; SQLite audit log without message text; `audit` and `doctor` commands. The confirmation flow for side-effect tools comes with the first tools.
 4. **Memory (built):** conversation history and user-saved notes in SQLite (`/remember`, `/notes`, `/forget`, `/reset` in Telegram). Retention: history 30 days, set with `memory_retention_days`. Notes are added only by you, or by the `remember` tool after you approve. Older conversations are searchable (FTS5), with automatic recall of matching facts.
 5. **Web UI (built):** Angular app served by the brain on localhost, styled with spartan/ui (the shadcn design system for Angular) and Tailwind CSS, with bundled fonts so no request leaves the Mac. Sign in by pasting the local API token (kept in tab memory only). Pages: chat with streaming, tool activity and inline approvals; approvals (actions waiting, Telegram access); activity log; status. Hardened with CSP, host and origin checks, and no HTML injection of model output.
-6. **Images and documents (built, image path not yet verified live):** Telegram photos, JPEG/PNG/WebP files and plain text files go to the Heavy model, labelled as untrusted data. Type is decided from the bytes, size is capped (4 MB), and memory stores only a placeholder. PDFs are deferred: they need a PDF library and isolation, which is a separate decision.
+6. **Images and documents (built; images blocked by NVIDIA):** Telegram photos, JPEG/PNG/WebP files, PDFs and plain text files go to the Heavy model, labelled as untrusted data. Type is decided from the bytes, size is capped (4 MB), and memory stores only a placeholder. PDFs are read with pypdf in a separate short-lived process (empty environment, CPU limit, 20-second timeout, first 50 pages, text capped); password-protected and scanned PDFs get a clear refusal. Images: NVIDIA's content-safety screening has answered 503 for every image model on this account since the first test, so photos get a plain explanation instead of an error.
 7. **Model routing and fallback (built):** fast model for chat, heavy model for photos, files and `/deep <question>`. If a model fails before its first token, the router retries once and then tries the other model. A circuit breaker pauses a model after repeated failures. Photos never fall back to the text-only model. Fallback to a different provider (LiteLLM) is not built, because no second provider is configured.
-8. **Voice:** Telegram voice notes (built: NVIDIA transcription, macOS speech for replies). The native phone app over Tailscale is still to do.
-9. **Tools (built):** reminders, web search (SearXNG), web fetch, workspace files, notes, calculator and sandboxed Python, with approval buttons and the taint rule. Still to do: tools in the web UI, a stronger container sandbox, running SearXNG as a background service.
+8. **Voice and the iPhone app (built):** Telegram voice notes (NVIDIA transcription, macOS speech for replies). The iPhone app (`ios/`) pairs over Tailscale with a one-time QR code, chats, shows tool steps, approves actions with Face ID, and dictates on the phone.
+9. **Tools (built):** reminders, web search (SearXNG), web fetch, workspace files, notes, calculator and sandboxed Python, with approval buttons and the taint rule. Tools also work in the web UI and the iPhone app (except reminders). SearXNG runs as a background service. Still to do: a stronger container sandbox.
 10. **Personality and polish:** lobster persona file, docs, signed releases.
+11. **Backups, restore and wipe (built):** a private `.tar.gz` in `~/.openellie/backups` once a day (newest 7 kept, `auto_backup`, `backup_keep`), or on demand with `openellie backup`. It holds memory, the audit log, reminders, config, persona, Telegram allow-list, paired phones and the workspace, with SHA-256 sums. No keys or tokens. `openellie restore <file>` queues it; the brain checks every entry (known names only, no links, no `..`, sums match) and applies it at start-up before opening any database, moving the current data to `before-restore-<time>/`. `openellie wipe` removes the data folder, the Keychain entries and the services after you type `wipe everything`.
 
 ## Risks and open questions
 
@@ -456,7 +459,7 @@ Security notes for this stack:
 - **Prompt injection is not solved:** the controls reduce the damage but do not remove the risk. Keeping the first version tool-light is deliberate.
 - **MacBook availability:** sleep and travel take the assistant offline. See [Running on your MacBook](#running-on-your-macbook).
 - **Voice audio goes to NVIDIA** for transcription, the same vendor as the model. Spoken replies stay on the Mac. ❓ A hosted voice for replies would add a second provider.
-- **Phone app:** ❓ Swift plus Kotlin, or Flutter or React Native? ❓ Are you willing to pay for an Apple Developer account for iPhone?
+- **Phone app:** built in Swift for iPhone with free provisioning, so installs expire after 7 days and there are no push notifications. Android is not planned.
 - **Three languages:** Python, Rust and TypeScript triple the tooling and dependency audit work. ❓ If this slows you down, the Rust CLI could start as a thin Python command and be rewritten later.
 - **Telegram trust:** bot chats are not end-to-end encrypted, so Telegram can read them. Accepted.
 

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import hmac
 import logging
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +21,7 @@ from . import __version__
 from .allowlist import Allowlist
 from .approvals import ApprovalCenter
 from .audit import AuditLog
+from .backup import BackupError, create_backup, due, list_backups
 from .config import Settings
 from .devices import Device, DeviceStore, PairingError
 from .memory import Memory
@@ -93,6 +95,7 @@ def create_app(
     sandbox: object | None = None,
     search: object | None = None,
     devices: DeviceStore | None = None,
+    state_dir: Path | None = None,
 ) -> FastAPI:
     """`workspace` turns on tools in the web chat (they need the private workspace folder)."""
     router = ModelRouter(nim, settings, audit) if nim else None
@@ -118,10 +121,35 @@ def create_app(
         else None
     )
 
+    async def make_backup() -> Path:
+        assert state_dir is not None
+        path = await asyncio.to_thread(create_backup, state_dir, settings.backup_keep)
+        if audit:
+            audit.record("backup_created", bytes=path.stat().st_size)
+        return path
+
+    async def backup_loop() -> None:
+        """Check hourly; back up when the newest backup is a day old."""
+        while True:
+            try:
+                if state_dir is not None and due(state_dir):
+                    path = await make_backup()
+                    log.info("daily backup written: %s", path.name)
+            except (BackupError, OSError, sqlite3.Error) as exc:
+                log.error("daily backup failed: %s", type(exc).__name__)
+            await asyncio.sleep(3600)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         task = asyncio.create_task(bot.run()) if bot else None
+        backups = (
+            asyncio.create_task(backup_loop())
+            if settings.auto_backup and state_dir is not None
+            else None
+        )
         yield
+        if backups:
+            backups.cancel()
         if task:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -342,6 +370,28 @@ def create_app(
         if audit:
             audit.record("device_revoked", device=device_id, existed=removed, by="terminal")
         return {"removed": removed}
+
+    # ----- backups -----
+
+    @app.post("/v1/backup", dependencies=[Depends(owner_only)])
+    async def backup_now() -> dict:
+        if state_dir is None:
+            raise HTTPException(503, "backups unavailable")
+        try:
+            path = await make_backup()
+        except (BackupError, OSError, sqlite3.Error) as exc:
+            raise HTTPException(500, f"Backup failed ({type(exc).__name__}).") from None
+        return {"path": str(path), "bytes": path.stat().st_size}
+
+    @app.get("/v1/backups", dependencies=[Depends(owner_only)])
+    async def backups_list() -> dict:
+        items = list_backups(state_dir) if state_dir else []
+        return {
+            "backups": [
+                {"path": str(p), "bytes": p.stat().st_size, "created": p.stat().st_mtime}
+                for p in reversed(items)
+            ]
+        }
 
     if ui_dir is not None and ui_dir.is_dir():
         # Mounted last so every API route above wins. Hash routing means no SPA fallback is needed.

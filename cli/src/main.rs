@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
+mod maintenance;
 mod service;
+mod setup;
 
 const KEYCHAIN_SERVICE: &str = "openellie";
 const NVIDIA_ACCOUNT: &str = "nvidia_api_key";
@@ -81,6 +83,26 @@ enum Command {
         #[arg(long)]
         invert: bool,
     },
+    /// Make a backup now, or list backups with --list
+    Backup {
+        /// List existing backups instead of making one
+        #[arg(long)]
+        list: bool,
+    },
+    /// Replace Ellie's data with a backup (current data is moved aside, not deleted)
+    Restore {
+        /// The backup file (.tar.gz)
+        file: PathBuf,
+        /// Do not ask for confirmation
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Delete all of Ellie's data, keys and background services from this Mac
+    Wipe {
+        /// Keep the NVIDIA key and Telegram token in the Keychain
+        #[arg(long)]
+        keep_keys: bool,
+    },
     /// List paired phones, or remove one
     Devices {
         #[command(subcommand)]
@@ -130,6 +152,19 @@ enum ServiceCommand {
     },
 }
 
+/// The brain's port from config.toml, or the default.
+fn configured_brain_port(state: &std::path::Path) -> u16 {
+    fs::read_to_string(state.join("config.toml"))
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let (k, v) = line.split_once('=')?;
+                (k.trim() == "port").then(|| v.trim().parse().ok())?
+            })
+        })
+        .unwrap_or(8787)
+}
+
 fn main() -> ExitCode {
     // Rust ignores SIGPIPE, so `openellie service status | head` used to panic with
     // "Broken pipe" once `head` closed the pipe. The default action ends the program
@@ -150,6 +185,9 @@ fn main() -> ExitCode {
         Command::Audit { limit } => audit(limit),
         Command::Doctor => doctor(),
         Command::Pair { url, invert } => pair(url, invert),
+        Command::Backup { list } => maintenance::backup(list),
+        Command::Restore { file, yes } => maintenance::restore(&file, yes),
+        Command::Wipe { keep_keys } => maintenance::wipe(keep_keys),
         Command::Devices { action } => match action {
             None => devices(),
             Some(DevicesCommand::Remove { id }) => remove_device(&id),
@@ -248,7 +286,7 @@ fn keychain_entry(account: &str) -> Result<keyring_core::Entry, String> {
 
 fn onboard() -> Result<(), String> {
     println!("🦞 openellie setup\n");
-    println!("Step 1/2: NVIDIA API key");
+    println!("Step 1/5: NVIDIA API key");
     println!("Create one at https://build.nvidia.com/settings/api-keys (starts with nvapi-).\n");
 
     let key = match std::env::var("NVIDIA_API_KEY") {
@@ -287,14 +325,20 @@ fn onboard() -> Result<(), String> {
     println!("\nSaved the key to your macOS Keychain (service '{KEYCHAIN_SERVICE}').");
     println!("State directory: {} (owner-only)", dir.display());
 
-    println!("\nStep 2/3: Telegram (optional)");
+    println!("\nStep 2/5: Telegram (optional)");
     telegram_setup(true)?;
 
-    println!("\nStep 3/3: start the brain");
-    println!("  cd brain && .venv/bin/openellie-brain");
-    println!("Then, in another terminal:");
-    println!("  openellie status");
-    println!("  openellie chat \"hello!\"");
+    println!("\nStep 3/5: web search (optional)");
+    setup::search_step(&dir);
+
+    println!("\nStep 4/5: run in the background");
+    setup::service_step();
+
+    println!("\nStep 5/5: iPhone app (optional)");
+    setup::phone_step(&dir, configured_brain_port(&dir));
+
+    println!("\nDone. Try: openellie status, then openellie chat \"hello!\"");
+    println!("Without the service, start the brain by hand: cd brain && .venv/bin/openellie-brain");
     Ok(())
 }
 

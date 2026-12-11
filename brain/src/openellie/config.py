@@ -60,6 +60,9 @@ class Settings:
     rate_limit_per_minute: int = 10
     audit_retention_days: int = 90
     memory_retention_days: int = 30
+    # A private backup in ~/.openellie/backups once a day; the newest few are kept.
+    auto_backup: bool = True
+    backup_keep: int = 7
     heavy_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     heavy_reasoning_effort: str = "low"
     max_attachment_bytes: int = 4_000_000
@@ -118,6 +121,8 @@ class Settings:
             raise ConfigError("code_confirm must be always or when_tainted")
         if self.spoken_replies not in ("auto", "always", "never"):
             raise ConfigError("spoken_replies must be auto, always or never")
+        if not 1 <= self.backup_keep <= 100:
+            raise ConfigError("backup_keep must be between 1 and 100")
         if not 1 <= self.port <= 65535:
             raise ConfigError("port must be between 1 and 65535")
         if self.public_url:

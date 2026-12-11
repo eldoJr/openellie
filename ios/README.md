@@ -38,6 +38,14 @@ for dictation; Settings > Read replies aloud. The Mac's web UI shows the same co
 when it cannot be reached (Tailscale off, brain stopped, wrong `public_url`), red when this
 phone was removed on the Mac. `openellie service logs` shows the brain side.
 
+Problems found on the first real setup (2026-12-11):
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Tailscale on the Mac waits forever at "Sign in"; its log shows `fetch control key ... broken pipe` | Cloudflare WARP was connected and took over the Mac's routes | Turn WARP off (`warp-cli disconnect`), then sign in. Keep it off while using the phone app, or exclude `100.64.0.0/10` and `fd7a:115c:a1e0::/48` in WARP's split tunnel |
+| `tailscale serve` says "Serve is not enabled on your tailnet" | Serve and HTTPS certificates are off for a new tailnet | Open the link it prints and enable them (once per tailnet) |
+| App: "This phone cannot find your Mac's address" | The phone was not resolving names through Tailscale (no `*.ts.net` in public DNS) | In the Tailscale app turn on Use Tailscale DNS, remove other DNS/VPN profiles, reconnect. Test with `https://<mac>.<tailnet>.ts.net/health` in Safari |
+
 ## Layout
 
 | Path | What |

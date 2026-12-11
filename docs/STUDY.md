@@ -144,6 +144,10 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - Fix in `agent.py`: while no tool has run in a request, the opening of the reply (60 to 200 characters) is held back. If it claims a finished action and the model ends without a tool call, the reply is dropped and the model is asked again with a note that nothing was done. A second false claim (now with "earlier" no longer accepted) is replaced by a plain "I have not done that". Logged as `false_claim` in the audit log.
 - First version: all 3 claims caught, but 2 retries said "both files were already saved earlier" (also false). After the stricter retry: 3 of 3 runs asked for approval properly.
 
+## Photos and PDFs (re-checked 2026-12-11, night)
+- Image input still fails: both `nemotron-3.5-super-vl-120b-a12b` and `nemotron-3-nano-omni-30b-a3b-reasoning` return 503 `content safety screening is temporarily unavailable`. The account lists 33 models; the only other vision models, `google/gemma-3-12b-it` and `gemma-3-4b-it`, return 404 (listed but not deployed). So there is no working image path on this NVIDIA account. Telegram now says so plainly instead of showing the raw error. Open: ask NVIDIA whether image screening is available on the trial.
+- PDFs: pypdf 7.3.1 (BSD, pure Python, no dependencies), run in a separate process like the audio decoder. Tested with hand-built PDFs: multi-page text, page and character caps, encrypted (refused), damaged (refused), no text layer (refused), and a PDF containing `</attachment>` and fake instructions (wrapped as untrusted, tag broken).
+
 ## Topics to study
 
 **Telegram**

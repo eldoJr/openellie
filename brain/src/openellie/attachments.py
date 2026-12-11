@@ -38,7 +38,7 @@ class AttachmentError(Exception):
 
 @dataclass(frozen=True)
 class Attachment:
-    kind: str  # "image" or "text"
+    kind: str  # "image", "text" or "pdf" (turned into "text" before the model)
     mime: str  # sniffed for images, "text/plain" for text
     data: bytes
     name: str  # sanitised, display only
@@ -71,14 +71,14 @@ def classify(data: bytes, name: object) -> Attachment:
     mime = sniff_image(data)
     if mime:
         return Attachment("image", mime, data, clean_name)
-    if data.startswith(b"%PDF"):
-        raise AttachmentError("PDFs are not supported yet. Send a photo of the page instead.")
+    if data[:1024].lstrip().startswith(b"%PDF-"):
+        return Attachment("pdf", "application/pdf", data, clean_name)
     if data[:6] in (b"GIF87a", b"GIF89a"):
         raise AttachmentError("GIFs are not supported. Send a still image (JPEG, PNG or WebP).")
 
     suffix = "." + clean_name.rsplit(".", 1)[-1].lower() if "." in clean_name else ""
     if suffix not in TEXT_EXTENSIONS:
-        raise AttachmentError("I can read photos, JPEG/PNG/WebP images and plain text files.")
+        raise AttachmentError("I can read photos, JPEG/PNG/WebP images, PDFs and plain text files.")
     if b"\x00" in data:
         raise AttachmentError("That file looks binary, so I cannot read it as text.")
     try:
@@ -98,6 +98,11 @@ def text_block(name: str, text: str, max_chars: int) -> str:
     body = _CLOSING_TAG.sub(lambda m: f"<\u200b{m.group(1)}attachment", text[:max_chars])
     note = f"\n[Truncated to the first {max_chars} characters.]" if truncated else ""
     return f'<attachment name="{name}" untrusted="true">\n{body}{note}\n</attachment>'
+
+
+def from_pdf(attachment: Attachment, text: str) -> Attachment:
+    """The PDF's extracted text, from here on handled like any untrusted text file."""
+    return Attachment("text", "text/plain", text.encode("utf-8"), attachment.name)
 
 
 def build_message(caption: str, attachment: Attachment, max_text_chars: int) -> Message:

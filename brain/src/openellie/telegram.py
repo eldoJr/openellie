@@ -30,11 +30,14 @@ from .attachments import (
     AttachmentError,
     build_message,
     classify,
+    from_pdf,
 )
 from .audit import AuditLog
 from .config import Settings
 from .memory import Memory, NoteError
 from .nim import Message, NimClient, NimError
+from .pdf import PdfError
+from .pdf import extract_text as extract_pdf_text
 from .persona import Persona
 from .policy import Policy
 from .router import ModelRouter
@@ -667,7 +670,9 @@ class TelegramBot:
         send = self.client.send_message
         ref = self._pick_file(msg)
         if ref is None:
-            await send(chat_id, "I can read text, photos, JPEG/PNG/WebP images and text files. 🦞")
+            await send(
+                chat_id, "I can read text, photos, JPEG/PNG/WebP images, PDFs and text files. 🦞"
+            )
             return
         if ref == "too_large":
             await send(chat_id, f"That file is too big. {_limit_text(self._settings)}")
@@ -690,7 +695,12 @@ class TelegramBot:
                 raise AttachmentError(f"That file is too big. {_limit_text(self._settings)}")
             data = await self.client.download_file(info["file_path"], limit)
             attachment = classify(data, name)
-        except AttachmentError as exc:
+            if attachment.kind == "pdf":
+                limit = self._settings.max_text_attachment_chars
+                pages = await extract_pdf_text(data, limit)
+                text = "\n".join(filter(None, [pages.text, pages.note()]))
+                attachment = from_pdf(attachment, text)
+        except (AttachmentError, PdfError) as exc:
             self.audit.record("attachment_rejected", user_id=user_id)
             await send(chat_id, str(exc))
             return
@@ -842,6 +852,13 @@ class TelegramBot:
         except NimError as exc:
             # Nothing is stored for a turn that got no answer.
             self.audit.record("model_error", user_id=user_id, status=exc.status, error=str(exc))
+            if vision and "content safety screening" in str(exc):
+                # Seen for hours at a time on NVIDIA's trial: every image model refused.
+                await out.fail(
+                    "NVIDIA's image screening service is not answering, so I cannot "
+                    "look at photos right now. Text, PDFs and voice notes still work."
+                )
+                return
             await out.fail(f"Sorry, the model had a problem: {exc}")
             return
         answer = "".join(reply)

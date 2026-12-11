@@ -56,8 +56,6 @@ def test_image_disguised_as_text_is_still_an_image():
 
 
 def test_rejections_have_friendly_messages():
-    with pytest.raises(AttachmentError, match="PDF"):
-        classify(b"%PDF-1.7 ...", "x.pdf")
     with pytest.raises(AttachmentError, match="GIF"):
         classify(b"GIF89a....", "x.gif")
     with pytest.raises(AttachmentError, match="plain text"):
@@ -164,13 +162,27 @@ async def test_download_stops_when_file_lies_about_its_size(tmp_path):
     assert "could not download" in fake.sent("sendMessage")[-1]["text"]
 
 
-async def test_pdf_and_unknown_files_are_refused_politely(tmp_path):
+async def test_a_damaged_pdf_is_refused_politely(tmp_path):
     bot, fake, _ = make(tmp_path)
     fake.files["p"] = b"%PDF-1.4 ..."
     await bot.handle_update(document_update("p", "scan.pdf"))
-    assert "PDFs are not supported" in fake.sent("sendMessage")[-1]["text"]
+    assert "could not read that PDF" in fake.sent("sendMessage")[-1]["text"]
     assert fake.nim_requests == []
     assert "attachment_rejected" in [e["kind"] for e in bot.audit.recent()]
+
+
+async def test_a_pdf_is_read_and_sent_as_untrusted_text(tmp_path):
+    from .test_pdf import make_pdf
+
+    bot, fake, _ = make(tmp_path, "It is an invoice.")
+    fake.files["p"] = make_pdf("Invoice 42", "Total 99 EUR")
+    await bot.handle_update(document_update("p", "invoice.pdf"))
+    user_turn = fake.nim_requests[0]["messages"][-1]["content"]
+    assert '<attachment name="invoice.pdf" untrusted="true">' in user_turn
+    assert "Invoice 42" in user_turn and "Total 99 EUR" in user_turn
+    event = next(e for e in bot.audit.recent(20) if e["kind"] == "attachment")
+    assert event["detail"]["file_type"] == "text"
+    assert bot.memory.history(OWNER, 10, 10_000)[0].content.startswith("[file invoice.pdf]")
 
 
 async def test_attachment_audit_has_sizes_but_no_content(tmp_path):
