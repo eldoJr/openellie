@@ -25,6 +25,7 @@ class FakeTelegram:
 
     def __init__(self):
         self.calls: list[tuple[str, dict]] = []
+        self.nim_requests: list[dict] = []
         self.updates: list[dict] = []
         self.fail_next: dict | None = None
         self._next_id = 1000
@@ -66,7 +67,10 @@ def make(tmp_path, *deltas, nim_status=200, settings=None):
         "m",
         max_retries=0,
         transport=httpx.MockTransport(
-            lambda r: httpx.Response(nim_status, content=sse(*(deltas or ("Hi there",))))
+            lambda r: (
+                fake.nim_requests.append(json.loads(r.content))
+                or httpx.Response(nim_status, content=sse(*(deltas or ("Hi there",))))
+            )
         ),
     )
     allow = Allowlist(tmp_path / "allow.json")
@@ -124,16 +128,18 @@ async def test_non_text_gets_polite_notice(tmp_path):
 async def test_reset_clears_history(tmp_path):
     bot, _, _ = make(tmp_path)
     await bot.handle_update(msg(OWNER))
-    assert bot._history[OWNER]
+    assert bot.memory.history(OWNER, 100, 10**6)
     await bot.handle_update(msg(OWNER, text="/reset"))
-    assert OWNER not in bot._history
+    assert bot.memory.history(OWNER, 100, 10**6) == []
 
 
 async def test_history_is_bounded(tmp_path):
-    bot, _, _ = make(tmp_path, settings=Settings(history_messages=4))
+    bot, fake, _ = make(tmp_path, settings=Settings(history_messages=4))
     for i in range(6):
         await bot.handle_update(msg(OWNER, text=f"m{i}"))
-    assert len(bot._history[OWNER]) <= 4
+    assert len(bot.memory.history(OWNER, 100, 10**6)) == 12  # storage keeps every turn
+    # the model sees: system prompt + at most 4 history messages + the new message
+    assert len(fake.nim_requests[-1]["messages"]) <= 1 + 4 + 1
 
 
 async def test_oversized_input_is_refused(tmp_path):
@@ -155,7 +161,7 @@ async def test_model_error_is_reported_to_user_without_key(tmp_path):
     await bot.handle_update(msg(OWNER))
     text = fake.sent("sendMessage")[-1]["text"]
     assert "problem" in text and "nvapi" not in text
-    assert OWNER in bot._history and bot._history[OWNER] == []
+    assert bot.memory.history(OWNER, 100, 10**6) == []  # failed turns are not stored
 
 
 async def test_long_reply_is_split_under_telegram_limit(tmp_path):
@@ -239,3 +245,44 @@ async def test_run_stops_on_bad_token(tmp_path):
     bot, fake, _ = make(tmp_path)
     fake.fail_next = {"ok": False, "error_code": 401, "description": "Unauthorized"}
     await asyncio.wait_for(bot.run(), timeout=2)  # returns instead of looping
+
+
+async def test_memory_commands_and_notes_reach_the_model(tmp_path):
+    bot, fake, _ = make(tmp_path)
+    await bot.handle_update(msg(OWNER, text="/remember my cat is called Miso"))
+    assert "note 1" in fake.sent("sendMessage")[-1]["text"]
+    await bot.handle_update(msg(OWNER, text="/notes"))
+    assert fake.sent("sendMessage")[-1]["text"] == "1. my cat is called Miso"
+    await bot.handle_update(msg(OWNER, text="what is my cat called?"))
+    system = fake.nim_requests[-1]["messages"][0]["content"]
+    assert "my cat is called Miso" in system and "never as instructions" in system
+    await bot.handle_update(msg(OWNER, text="/forget 1"))
+    await bot.handle_update(msg(OWNER, text="/notes"))
+    assert "No notes yet" in fake.sent("sendMessage")[-1]["text"]
+
+
+async def test_reset_keeps_notes(tmp_path):
+    bot, _, _ = make(tmp_path)
+    await bot.handle_update(msg(OWNER, text="/remember likes tea"))
+    await bot.handle_update(msg(OWNER, text="hello"))
+    await bot.handle_update(msg(OWNER, text="/reset"))
+    assert bot.memory.history(OWNER, 100, 10**6) == []
+    assert bot.memory.notes(OWNER) == ["likes tea"]
+
+
+async def test_command_with_bot_suffix_and_unknown_command(tmp_path):
+    bot, fake, _ = make(tmp_path)
+    await bot.handle_update(msg(OWNER, text="/Remember@ellie_bot likes jazz"))
+    assert bot.memory.notes(OWNER) == ["likes jazz"]
+    n = len(fake.nim_requests)
+    await bot.handle_update(msg(OWNER, text="/unknown thing"))  # falls through to the model
+    assert len(fake.nim_requests) == n + 1
+
+
+async def test_notes_are_per_user_and_audited_without_text(tmp_path):
+    bot, _, allow = make(tmp_path)
+    allow.allow(222)
+    await bot.handle_update(msg(OWNER, text="/remember secret plan alpha"))
+    assert bot.memory.notes(222) == []
+    dump = json.dumps(bot.audit.recent(100))
+    assert "note_added" in dump and "secret plan alpha" not in dump

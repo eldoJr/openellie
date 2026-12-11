@@ -55,6 +55,7 @@ class Settings:
     thinking: bool = False
     rate_limit_per_minute: int = 10
     audit_retention_days: int = 90
+    memory_retention_days: int = 30
     allowed_origins: tuple[str, ...] = field(default_factory=tuple)
 
     def validate(self) -> None:

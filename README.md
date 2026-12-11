@@ -319,7 +319,7 @@ Security notes for this stack:
 1. **Foundation (in progress, core done):** repo layout (Python brain, Rust CLI, Angular UI), config, Keychain secrets, NIM client with streaming, Rust `onboard` that verifies the API key.
 2. **Telegram (built, needs a live test):** long-polling bot with a terminal-managed allow-list, streamed replies, short in-memory history, a daily request limit and latency logging.
 3. **Policy engine and audit log (built):** approval, size, per-minute and daily limits in one `Policy`; SQLite audit log without message text; `audit` and `doctor` commands. The confirmation flow for side-effect tools comes with the first tools.
-4. **Memory:** local conversation history and long-term notes in SQLite.
+4. **Memory (built):** conversation history and user-saved notes in SQLite (`/remember`, `/notes`, `/forget`, `/reset` in Telegram). Retention: history 30 days, set with `memory_retention_days`. Notes are added only by you, never by the model. Searchable memory (FTS5) and model-suggested notes with confirmation are later.
 5. **Web UI:** authenticated Angular chat, status and audit views on localhost.
 6. **Images and documents:** read attachments with the Heavy model, labelled as untrusted data.
 7. **Model routing and fallback:** Fast and Heavy models, retry and fallback on rate limits.

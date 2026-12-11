@@ -547,6 +547,7 @@ fn doctor() -> Result<(), String> {
         ("api_token", "API token file"),
         ("telegram_allowlist.json", "Telegram allow-list"),
         ("audit.sqlite", "audit log"),
+        ("memory.sqlite", "memory database"),
         ("telegram_offset", "Telegram offset file"),
     ] {
         checks.extend(check_private(&dir.join(file), 0o600, label));

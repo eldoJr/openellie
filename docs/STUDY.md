@@ -45,7 +45,9 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 **LLM and agents**
 - [ ] Tool calling format on NIM, and how to confirm tool calls with the user.
 - [ ] Prompt injection defenses: data labelling, taint tracking between untrusted reads and side-effect tools.
-- [ ] Memory: conversation window vs long-term notes, SQLite FTS5, embeddings (NVIDIA embed models exist in the catalog).
+- [x] Memory v1: SQLite history window plus user-written notes (done).
+- [ ] Memory v2: SQLite FTS5 search over history, embeddings (NVIDIA embed models exist in the catalog), summarising old turns, and model-suggested notes with user confirmation.
+- [ ] Encrypting memory.sqlite at rest beyond FileVault (SQLCipher or macOS Keychain-held key).
 - [ ] Reasoning mode on Nemotron (`enable_thinking`) and its effect on latency.
 
 **Security**

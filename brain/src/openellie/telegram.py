@@ -20,6 +20,7 @@ import httpx
 from .allowlist import Allowlist
 from .audit import AuditLog
 from .config import Settings
+from .memory import Memory, NoteError
 from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
 from .policy import Policy
@@ -33,8 +34,16 @@ log = logging.getLogger("openellie.telegram")
 API_BASE = "https://api.telegram.org"
 TG_TEXT_LIMIT = 4096
 CHUNK_LIMIT = 4000  # leave headroom under Telegram's hard limit
+HELP_TEXT = (
+    "Ahoy! I'm Ellie 🦞 Ask me anything.\n\n"
+    "/remember <text> saves a note about you\n"
+    "/notes lists your notes\n"
+    "/forget <number> deletes a note\n"
+    "/reset clears our conversation"
+)
 EDIT_INTERVAL_S = 1.0  # Telegram throttles edits, roughly one per second per chat
 MAX_HISTORY_CHARS = 12_000
+MAX_NOTE_LIST_CHARS = 3500
 
 
 class TelegramApiError(Exception):
@@ -183,6 +192,7 @@ class TelegramBot:
         poll_timeout: int = 30,
         edit_interval_s: float = EDIT_INTERVAL_S,
         audit: AuditLog | None = None,
+        memory: Memory | None = None,
     ):
         self.client = client
         self._nim = nim
@@ -192,7 +202,7 @@ class TelegramBot:
         self._edit_interval = edit_interval_s
         self._offset_path = state_dir / "telegram_offset"
         self._offset = self._load_offset()
-        self._history: dict[int, list[Message]] = defaultdict(list)
+        self.memory = memory or Memory(None)
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.audit = audit or AuditLog(None)
         self._policy = Policy(settings, allowlist, self.audit)
@@ -289,16 +299,13 @@ class TelegramBot:
         if not isinstance(text, str):
             await self.client.send_message(chat_id, "I can only read text for now. 🦞")
             return
-        if text.startswith("/start"):
-            await self.client.send_message(
-                chat_id, "Ahoy! I'm Ellie 🦞 Ask me anything. /reset starts fresh."
-            )
+        command, _, arg = text.partition(" ")
+        is_command = command.startswith("/")
+        if is_command and await self._command(
+            chat_id, user_id, command.split("@")[0].lower(), arg.strip()
+        ):
             return
-        if text.startswith("/reset"):
-            self._history.pop(chat_id, None)
-            self.audit.record("history_reset", user_id=user_id)
-            await self.client.send_message(chat_id, "Fresh start. 🦞")
-            return
+
         if self._nim is None:
             await self.client.send_message(
                 chat_id, "My model is not configured. Run: openellie onboard"
@@ -313,31 +320,57 @@ class TelegramBot:
         async with self._locks[chat_id]:  # keep one chat's replies in order
             await self._respond(chat_id, user_id, text)
 
+    async def _command(self, chat_id: int, user_id: int, command: str, arg: str) -> bool:
+        """Handle a slash command. Returns True if the text was a known command."""
+        send = self.client.send_message
+        if command == "/start" or command == "/help":
+            await send(chat_id, HELP_TEXT)
+        elif command == "/reset":
+            self.memory.clear_history(chat_id)
+            self.audit.record("history_reset", user_id=user_id)
+            await send(chat_id, "Fresh start. I forgot our conversation, but not your notes. 🦞")
+        elif command == "/remember":
+            try:
+                number = self.memory.add_note(user_id, arg)
+            except NoteError as exc:
+                await send(chat_id, str(exc))
+            else:
+                self.audit.record("note_added", user_id=user_id, number=number)
+                await send(chat_id, f"Got it. Saved as note {number}. 🦞")
+        elif command == "/notes":
+            notes = self.memory.notes(user_id)
+            if not notes:
+                await send(chat_id, "No notes yet. Save one with /remember <text>.")
+            else:
+                text = "\n".join(f"{i}. {n}" for i, n in enumerate(notes, 1))
+                await send(chat_id, text[:MAX_NOTE_LIST_CHARS])
+        elif command == "/forget":
+            if arg.isdigit() and self.memory.delete_note(user_id, int(arg)):
+                self.audit.record("note_deleted", user_id=user_id, number=int(arg))
+                await send(chat_id, f"Forgot note {arg}.")
+            else:
+                await send(chat_id, "Use /forget <number>. See the numbers with /notes.")
+        else:
+            return False
+        return True
+
     async def _respond(self, chat_id: int, user_id: int, text: str) -> None:
-        history = self._history[chat_id]
-        history.append(Message("user", text))
-        self._trim(history)
+        history = self.memory.history(chat_id, self._settings.history_messages, MAX_HISTORY_CHARS)
+        system = SYSTEM_PROMPT + self.memory.notes_prompt(user_id)
+        messages = [Message("system", system), *history, Message("user", text)]
         await self.client.send_chat_action(chat_id)
         out = StreamingMessage(self.client, chat_id, self._edit_interval)
         reply: list[str] = []
         try:
-            async for delta in self._nim.stream_chat([Message("system", SYSTEM_PROMPT), *history]):
+            async for delta in self._nim.stream_chat(messages):
                 reply.append(delta)
                 await out.feed(delta)
             await out.finish()
         except NimError as exc:
-            history.pop()  # do not keep a turn that got no answer
+            # Nothing is stored for a turn that got no answer.
             self.audit.record("model_error", user_id=user_id, status=exc.status, error=str(exc))
             await out.fail(f"Sorry, the model had a problem: {exc}")
             return
-        self.audit.record(
-            "reply", user_id=user_id, chars_in=len(text), chars_out=sum(len(d) for d in reply)
-        )
-        history.append(Message("assistant", "".join(reply)))
-        self._trim(history)
-
-    def _trim(self, history: list[Message]) -> None:
-        limit = self._settings.history_messages
-        del history[:-limit]
-        while len(history) > 1 and sum(len(m.content) for m in history) > MAX_HISTORY_CHARS:
-            del history[0]
+        answer = "".join(reply)
+        self.memory.add_exchange(chat_id, text, answer)
+        self.audit.record("reply", user_id=user_id, chars_in=len(text), chars_out=len(answer))
