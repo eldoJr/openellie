@@ -24,8 +24,7 @@ def make_client(handler=None, with_nim=True) -> TestClient:
                     lambda r: httpx.Response(
                         200,
                         content=(
-                            b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
-                            b"data: [DONE]\n\n"
+                            b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
                         ),
                     )
                 )
@@ -41,7 +40,7 @@ def auth(token=TOKEN):
 def test_health_is_open_and_minimal():
     r = make_client().get("/health")
     assert r.status_code == 200
-    assert set(r.json()) == {"status", "version", "model_configured"}
+    assert set(r.json()) == {"status", "version", "model_configured", "telegram_configured"}
 
 
 def test_docs_are_disabled():
@@ -102,3 +101,29 @@ def test_public_bind_is_refused(host, monkeypatch):
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1"])
 def test_loopback_bind_is_allowed(host):
     Settings(host=host).validate()
+
+
+def test_telegram_admin_routes_need_token(tmp_path):
+    from openellie.allowlist import Allowlist
+
+    allow = Allowlist(tmp_path / "a.json")
+    c = TestClient(create_app(Settings(), TOKEN, None, allowlist=allow))
+    assert c.get("/v1/telegram/pending").status_code == 401
+    assert c.post("/v1/telegram/allow", json={"user_id": 5}).status_code == 401
+    assert c.delete("/v1/telegram/allow/5").status_code == 401
+
+
+def test_telegram_allow_flow(tmp_path):
+    from openellie.allowlist import Allowlist
+
+    allow = Allowlist(tmp_path / "a.json")
+    allow.note_pending(7, "Sam", "sam")
+    c = TestClient(create_app(Settings(), TOKEN, None, allowlist=allow))
+    assert c.get("/v1/telegram/pending", headers=auth()).json()["pending"][0]["user_id"] == 7
+    assert c.post("/v1/telegram/allow", json={"user_id": 7}, headers=auth()).status_code == 200
+    assert c.get("/v1/telegram/allowed", headers=auth()).json() == {"allowed": [7]}
+    assert c.get("/v1/telegram/pending", headers=auth()).json() == {"pending": []}
+    assert c.delete("/v1/telegram/allow/7", headers=auth()).json() == {"removed": True}
+    assert allow.allowed() == []
+    bad = c.post("/v1/telegram/allow", json={"user_id": -1}, headers=auth())
+    assert bad.status_code == 422

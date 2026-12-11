@@ -16,6 +16,15 @@ Topics to learn or verify while building. Add notes under each as we go, and tic
 - `GET /v1/models` on NVIDIA answers 200 for **any** key (even a fake one), so it cannot validate a key. `POST /v1/chat/completions` with a fake key returns 403. The CLI checks the key with a 1-token chat request.
 - `nvidia/nemotron-3.5-super-vl-120b-a12b` and `nvidia/nemotron-3.5-lightning-30b-a3b` both appear in the live model list.
 
+## Speed baseline (MacBook, `nemotron-3.5-lightning-30b-a3b`, Telegram)
+
+| Date | Time to first token | Turn total |
+| --- | --- | --- |
+| 2026-12-11 | 2.33 s | 2.88 s |
+| 2026-12-11 | 1.59 s | 2.08 s |
+
+Target in the README is under 1.5 s to first token. Short replies finish about 0.5 s after the first token, so the wait is mostly before the first token.
+
 ## Topics to study
 
 **Telegram**

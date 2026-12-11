@@ -15,6 +15,7 @@ from pathlib import Path
 
 KEYCHAIN_SERVICE = "openellie"
 NVIDIA_ACCOUNT = "nvidia_api_key"
+TELEGRAM_ACCOUNT = "telegram_bot_token"
 
 
 def _keychain_get(service: str, account: str) -> str | None:
@@ -37,6 +38,10 @@ def _keychain_get(service: str, account: str) -> str | None:
 
 def get_nvidia_api_key() -> str | None:
     return os.environ.get("NVIDIA_API_KEY") or _keychain_get(KEYCHAIN_SERVICE, NVIDIA_ACCOUNT)
+
+
+def get_telegram_bot_token() -> str | None:
+    return os.environ.get("TELEGRAM_BOT_TOKEN") or _keychain_get(KEYCHAIN_SERVICE, TELEGRAM_ACCOUNT)
 
 
 def load_or_create_api_token(state: Path) -> str:
@@ -64,4 +69,5 @@ def redact(text: str, *secret_values: str | None) -> str:
     for value in secret_values:
         if value:
             text = text.replace(value, "[redacted]")
-    return re.sub(r"nvapi-[A-Za-z0-9_\-]{8,}", "[redacted]", text)
+    text = re.sub(r"nvapi-[A-Za-z0-9_\-]{8,}", "[redacted]", text)
+    return re.sub(r"\b\d{6,}:[A-Za-z0-9_\-]{30,}", "[redacted]", text)

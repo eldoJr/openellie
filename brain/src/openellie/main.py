@@ -7,10 +7,12 @@ import sys
 
 import uvicorn
 
+from .allowlist import Allowlist
 from .api import create_app
 from .config import ConfigError, ensure_state_dir, load_settings, state_dir
 from .nim import NimClient
-from .secrets import get_nvidia_api_key, load_or_create_api_token
+from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_api_token
+from .telegram import TelegramBot, TelegramClient
 
 log = logging.getLogger("openellie.main")
 
@@ -38,7 +40,18 @@ def build_app():
         if key
         else None
     )
-    return settings, create_app(settings, token, nim)
+    allowlist = Allowlist(state / "telegram_allowlist.json")
+    tg_token = get_telegram_bot_token()
+    bot = (
+        TelegramBot(TelegramClient(tg_token), nim, allowlist, settings, state) if tg_token else None
+    )
+    if bot is None:
+        log.info("No Telegram bot token found. Telegram is off. Run: openellie telegram")
+    elif not allowlist.allowed():
+        log.warning(
+            "Telegram is on but nobody is approved yet. Message the bot, then run: openellie allow <id>"
+        )
+    return settings, create_app(settings, token, nim, bot=bot, allowlist=allowlist)
 
 
 def run() -> None:

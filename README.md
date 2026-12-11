@@ -202,13 +202,21 @@ cli/target/release/openellie onboard    # verify the NVIDIA key, save it to the 
 brain/.venv/bin/openellie-brain         # start the brain on 127.0.0.1:8787
 cli/target/release/openellie status
 cli/target/release/openellie chat "hello"
+
+# Telegram
+openellie telegram          # paste the BotFather token (verified, saved to the Keychain)
+# restart the brain, then message your bot once. It stays silent until you approve yourself:
+openellie allow             # lists who messaged the bot
+openellie allow <id>        # approve your own Telegram user ID
+openellie allowed           # list approved users
+openellie deny <id>         # remove a user
 ```
 
 Layout:
 
 ```
 brain/   Python FastAPI service (config, secrets, NIM client, local API)
-cli/     Rust terminal app (onboard, status, chat)
+cli/     Rust terminal app (onboard, status, chat, telegram, allow, deny)
 docs/    Study notes and open questions (docs/STUDY.md)
 ```
 
@@ -306,7 +314,7 @@ Security notes for this stack:
 ## Roadmap
 
 1. **Foundation (in progress, core done):** repo layout (Python brain, Rust CLI, Angular UI), config, Keychain secrets, NIM client with streaming, Rust `onboard` that verifies the API key.
-2. **Telegram:** long-polling bot with the allow-list, text chat, streamed replies, latency logging.
+2. **Telegram (built, needs a live test):** long-polling bot with a terminal-managed allow-list, streamed replies, short in-memory history, a daily request limit and latency logging.
 3. **Policy engine and audit log:** limits, redaction, confirmation flow, `doctor` self-check.
 4. **Memory:** local conversation history and long-term notes in SQLite.
 5. **Web UI:** authenticated Angular chat, status and audit views on localhost.

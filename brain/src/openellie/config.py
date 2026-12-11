@@ -50,6 +50,8 @@ class Settings:
     request_timeout_s: float = 60.0
     max_retries: int = 2
     max_message_chars: int = 8000
+    daily_request_limit: int = 500
+    history_messages: int = 20
     allowed_origins: tuple[str, ...] = field(default_factory=tuple)
 
     def validate(self) -> None:

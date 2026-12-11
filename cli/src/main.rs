@@ -13,7 +13,8 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 
 const KEYCHAIN_SERVICE: &str = "openellie";
-const KEYCHAIN_ACCOUNT: &str = "nvidia_api_key";
+const NVIDIA_ACCOUNT: &str = "nvidia_api_key";
+const TELEGRAM_ACCOUNT: &str = "telegram_bot_token";
 const NIM_BASE_URL: &str = "https://integrate.api.nvidia.com/v1";
 const DEFAULT_BRAIN_URL: &str = "http://127.0.0.1:8787";
 const RECOMMENDED_MODELS: [(&str, &str); 2] = [
@@ -46,6 +47,20 @@ enum Command {
         /// The message to send
         message: Vec<String>,
     },
+    /// Connect a Telegram bot: verify its token and store it in the Keychain
+    Telegram,
+    /// Approve a Telegram user ID. With no ID, list people who messaged the bot
+    Allow {
+        /// Telegram user ID to approve
+        user_id: Option<i64>,
+    },
+    /// Remove a Telegram user ID
+    Deny {
+        /// Telegram user ID to remove
+        user_id: i64,
+    },
+    /// List approved Telegram user IDs
+    Allowed,
 }
 
 fn main() -> ExitCode {
@@ -54,6 +69,10 @@ fn main() -> ExitCode {
         Command::Onboard => onboard(),
         Command::Status => status(),
         Command::Chat { message } => chat(&message.join(" ")),
+        Command::Telegram => telegram_setup(false),
+        Command::Allow { user_id } => allow(user_id),
+        Command::Deny { user_id } => deny(user_id),
+        Command::Allowed => allowed(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -113,13 +132,12 @@ fn http(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
         .map_err(|e| format!("http client: {e}"))
 }
 
-fn keychain_entry() -> Result<keyring_core::Entry, String> {
+fn keychain_entry(account: &str) -> Result<keyring_core::Entry, String> {
     // Idempotent for our purposes: set the store once per process.
     let store = apple_native_keyring_store::keychain::Store::new()
         .map_err(|e| format!("keychain unavailable: {e}"))?;
     keyring_core::set_default_store(store);
-    keyring_core::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-        .map_err(|e| format!("keychain entry: {e}"))
+    keyring_core::Entry::new(KEYCHAIN_SERVICE, account).map_err(|e| format!("keychain entry: {e}"))
 }
 
 // ---------- onboard ----------
@@ -159,18 +177,20 @@ fn onboard() -> Result<(), String> {
     }
 
     let dir = ensure_state_dir()?;
-    keychain_entry()?
+    keychain_entry(NVIDIA_ACCOUNT)?
         .set_password(&key)
         .map_err(|e| format!("could not save to Keychain: {e}"))?;
     println!("\nSaved the key to your macOS Keychain (service '{KEYCHAIN_SERVICE}').");
     println!("State directory: {} (owner-only)", dir.display());
 
-    println!("\nStep 2/2: start the brain");
+    println!("\nStep 2/3: Telegram (optional)");
+    telegram_setup(true)?;
+
+    println!("\nStep 3/3: start the brain");
     println!("  cd brain && .venv/bin/openellie-brain");
     println!("Then, in another terminal:");
     println!("  openellie status");
     println!("  openellie chat \"hello!\"");
-    println!("\nTelegram setup comes in the next milestone.");
     Ok(())
 }
 
@@ -226,6 +246,191 @@ fn short_net_error(e: &reqwest::Error) -> &'static str {
     }
 }
 
+// ---------- telegram ----------
+
+/// Bot tokens look like 123456789:AAH... (digits, a colon, then 30+ URL-safe characters).
+fn looks_like_bot_token(token: &str) -> bool {
+    match token.split_once(':') {
+        Some((id, secret)) => {
+            !id.is_empty()
+                && id.chars().all(|c| c.is_ascii_digit())
+                && secret.len() >= 30
+                && secret
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }
+        None => false,
+    }
+}
+
+fn telegram_setup(optional: bool) -> Result<(), String> {
+    if !optional {
+        println!("🦞 Telegram setup");
+    }
+    println!("1. In Telegram, open @BotFather and send /newbot.");
+    println!("2. Pick a name and a username, then copy the token it gives you.\n");
+
+    let token = match std::env::var("TELEGRAM_BOT_TOKEN") {
+        Ok(t) if !t.trim().is_empty() => {
+            println!("Using TELEGRAM_BOT_TOKEN from the environment.");
+            t.trim().to_string()
+        }
+        _ => {
+            let prompt = if optional {
+                "Paste the bot token (input hidden), or press Enter to skip: "
+            } else {
+                "Paste the bot token (input hidden): "
+            };
+            rpassword::prompt_password(prompt)
+                .map_err(|e| format!("could not read token: {e}"))?
+                .trim()
+                .to_string()
+        }
+    };
+    if token.is_empty() && optional {
+        println!("Skipped. Run `openellie telegram` any time to set it up.");
+        return Ok(());
+    }
+    if !looks_like_bot_token(&token) {
+        return Err("that does not look like a bot token (expected 123456789:AA...)".into());
+    }
+
+    println!("Checking the token with Telegram...");
+    let username = verify_bot_token(&token)?;
+    ensure_state_dir()?;
+    keychain_entry(TELEGRAM_ACCOUNT)?
+        .set_password(&token)
+        .map_err(|e| format!("could not save to Keychain: {e}"))?;
+    println!("Connected to @{username}. Token saved to your macOS Keychain.");
+
+    println!("\nNext:");
+    println!("  1. (Re)start the brain so it picks up the bot.");
+    println!("  2. Send any message to @{username} in Telegram. It will not answer yet.");
+    println!(
+        "  3. Run `openellie allow` to see who messaged, then `openellie allow <id>` to approve yourself."
+    );
+    Ok(())
+}
+
+fn verify_bot_token(token: &str) -> Result<String, String> {
+    // The token is part of the URL. Never print the URL or the raw reqwest error.
+    let resp = http(Duration::from_secs(20))?
+        .get(format!("https://api.telegram.org/bot{token}/getMe"))
+        .send()
+        .map_err(|e| format!("could not reach Telegram ({})", short_net_error(&e)))?;
+    let status = resp.status().as_u16();
+    let body: serde_json::Value = resp.json().unwrap_or_default();
+    if status == 401 || status == 404 {
+        return Err("Telegram rejected the token. Copy it again from @BotFather.".into());
+    }
+    if body["ok"] != true {
+        return Err(format!("Telegram returned status {status}"));
+    }
+    Ok(body["result"]["username"]
+        .as_str()
+        .unwrap_or("your_bot")
+        .to_string())
+}
+
+/// Authenticated request to the local brain. Returns the JSON body.
+fn brain_request(
+    method: reqwest::Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let url = brain_url()?;
+    let token = fs::read_to_string(state_dir()?.join("api_token"))
+        .map_err(|_| "no API token yet. Start the brain once to create it.".to_string())?;
+    let mut req = http(Duration::from_secs(10))?
+        .request(method, format!("{url}{path}"))
+        .bearer_auth(token.trim());
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let resp = req
+        .send()
+        .map_err(|_| format!("brain is not reachable at {url}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("brain returned {}", resp.status()));
+    }
+    resp.json()
+        .map_err(|_| "unexpected response from brain".to_string())
+}
+
+/// Names come from strangers on Telegram. Drop control characters before printing.
+fn printable(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(64).collect()
+}
+
+fn allow(user_id: Option<i64>) -> Result<(), String> {
+    match user_id {
+        Some(id) => {
+            if id <= 0 {
+                return Err("user ID must be a positive number".into());
+            }
+            brain_request(
+                reqwest::Method::POST,
+                "/v1/telegram/allow",
+                Some(serde_json::json!({ "user_id": id })),
+            )?;
+            println!("Approved Telegram user {id}. Send the bot a message to try it.");
+        }
+        None => {
+            let body = brain_request(reqwest::Method::GET, "/v1/telegram/pending", None)?;
+            let list = body["pending"].as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                println!(
+                    "Nobody is waiting. Send a message to your bot in Telegram first, then run this again."
+                );
+                return Ok(());
+            }
+            println!("People who messaged the bot (not yet approved):\n");
+            for p in &list {
+                println!(
+                    "  {:<12} {} {}",
+                    p["user_id"],
+                    printable(p["first_name"].as_str().unwrap_or("")),
+                    p["username"]
+                        .as_str()
+                        .filter(|u| !u.is_empty())
+                        .map(|u| format!("(@{})", printable(u)))
+                        .unwrap_or_default()
+                );
+            }
+            println!("\nApprove only yourself: openellie allow <id>");
+        }
+    }
+    Ok(())
+}
+
+fn deny(user_id: i64) -> Result<(), String> {
+    let body = brain_request(
+        reqwest::Method::DELETE,
+        &format!("/v1/telegram/allow/{user_id}"),
+        None,
+    )?;
+    if body["removed"] == true {
+        println!("Removed Telegram user {user_id}.");
+    } else {
+        println!("User {user_id} was not on the list.");
+    }
+    Ok(())
+}
+
+fn allowed() -> Result<(), String> {
+    let body = brain_request(reqwest::Method::GET, "/v1/telegram/allowed", None)?;
+    let ids: Vec<String> = body["allowed"]
+        .as_array()
+        .map(|a| a.iter().map(|v| v.to_string()).collect())
+        .unwrap_or_default();
+    if ids.is_empty() {
+        println!("No approved Telegram users.");
+    } else {
+        println!("Approved Telegram users: {}", ids.join(", "));
+    }
+    Ok(())
+}
+
 // ---------- status and chat ----------
 
 fn status() -> Result<(), String> {
@@ -246,6 +451,14 @@ fn status() -> Result<(), String> {
             "configured"
         } else {
             "no API key. Run: openellie onboard"
+        }
+    );
+    println!(
+        "telegram: {}",
+        if body["telegram_configured"] == true {
+            "bot connected"
+        } else {
+            "off. Run: openellie telegram"
         }
     );
     Ok(())
@@ -307,6 +520,25 @@ mod tests {
         assert!(!looks_like_nvidia_key("sk-abcdefghijklmnop12345"));
         assert!(!looks_like_nvidia_key("nvapi-short"));
         assert!(!looks_like_nvidia_key("nvapi-abc def ghijklmnopqrstu"));
+    }
+
+    #[test]
+    fn bot_token_format() {
+        assert!(looks_like_bot_token(
+            "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
+        ));
+        assert!(!looks_like_bot_token("nvapi-abcdefghijklmnop12345"));
+        assert!(!looks_like_bot_token(
+            "abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
+        ));
+        assert!(!looks_like_bot_token("123456789:short"));
+        assert!(!looks_like_bot_token(":AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"));
+    }
+
+    #[test]
+    fn printable_strips_control_chars() {
+        assert_eq!(printable("Sam\x1b[31m\x07"), "Sam[31m");
+        assert_eq!(printable(&"x".repeat(200)).len(), 64);
     }
 
     #[test]

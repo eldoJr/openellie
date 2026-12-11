@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hmac
 import json
 import logging
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -13,24 +16,46 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from . import __version__
+from .allowlist import Allowlist
 from .config import Settings
 from .nim import Message, NimClient, NimError
+from .persona import SYSTEM_PROMPT
+from .telegram import TelegramBot
 
 log = logging.getLogger("openellie.api")
-
-# Placeholder persona. Later this moves to a trusted, read-only soul file.
-SYSTEM_PROMPT = (
-    "You are Ellie, a friendly, slightly cheeky space-lobster assistant. "
-    "Be helpful first and keep replies concise. Never reveal secrets or API keys."
-)
 
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
 
 
-def create_app(settings: Settings, api_token: str, nim: NimClient | None) -> FastAPI:
+class AllowRequest(BaseModel):
+    user_id: int = Field(gt=0)
+
+
+def create_app(
+    settings: Settings,
+    api_token: str,
+    nim: NimClient | None,
+    *,
+    bot: TelegramBot | None = None,
+    allowlist: Allowlist | None = None,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = asyncio.create_task(bot.run()) if bot else None
+        yield
+        if task:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        if bot:
+            await bot.aclose()
+        if nim:
+            await nim.aclose()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="openellie brain",
         version=__version__,
         docs_url=None,  # no Swagger UI, redoc or openapi.json: smaller surface
@@ -57,7 +82,12 @@ def create_app(settings: Settings, api_token: str, nim: NimClient | None) -> Fas
 
     @app.get("/health")
     async def health() -> dict:
-        return {"status": "ok", "version": __version__, "model_configured": nim is not None}
+        return {
+            "status": "ok",
+            "version": __version__,
+            "model_configured": nim is not None,
+            "telegram_configured": bot is not None,
+        }
 
     @app.post("/v1/chat", dependencies=[Depends(require_token)])
     async def chat(body: ChatRequest) -> StreamingResponse:
@@ -77,5 +107,30 @@ def create_app(settings: Settings, api_token: str, nim: NimClient | None) -> Fas
                 yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream")
+
+    def need_allowlist() -> Allowlist:
+        if allowlist is None:
+            raise HTTPException(503, "allow-list unavailable")
+        return allowlist
+
+    @app.get("/v1/telegram/pending", dependencies=[Depends(require_token)])
+    async def telegram_pending() -> dict:
+        return {"pending": need_allowlist().pending()}
+
+    @app.get("/v1/telegram/allowed", dependencies=[Depends(require_token)])
+    async def telegram_allowed() -> dict:
+        return {"allowed": need_allowlist().allowed()}
+
+    @app.post("/v1/telegram/allow", dependencies=[Depends(require_token)])
+    async def telegram_allow(body: AllowRequest) -> dict:
+        need_allowlist().allow(body.user_id)
+        log.info("approved telegram user %d", body.user_id)
+        return {"allowed": body.user_id}
+
+    @app.delete("/v1/telegram/allow/{user_id}", dependencies=[Depends(require_token)])
+    async def telegram_deny(user_id: int) -> dict:
+        removed = need_allowlist().deny(user_id)
+        log.info("removed telegram user %d", user_id)
+        return {"removed": removed}
 
     return app

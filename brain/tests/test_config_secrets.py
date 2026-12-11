@@ -8,7 +8,7 @@ from openellie.secrets import load_or_create_api_token, redact
 
 def test_unknown_config_key_rejected(tmp_path):
     p = tmp_path / "config.toml"
-    p.write_text('portt = 1\n')
+    p.write_text("portt = 1\n")
     with pytest.raises(ConfigError):
         load_settings(p)
 
