@@ -40,14 +40,18 @@ class ToolRegistry:
 
 
 def default_registry(
-    settings: Settings, sandbox: object | None = None, search: object | None = None
+    settings: Settings,
+    sandbox: object | None = None,
+    search: object | None = None,
+    *,
+    reminders: bool = True,
 ) -> ToolRegistry:
-    tools = [
-        GET_CURRENT_TIME,
-        CALCULATE,
-        SET_REMINDER,
-        LIST_REMINDERS,
-        CANCEL_REMINDER,
+    """`reminders=False` leaves out the reminder tools, for channels that cannot deliver them
+    (reminders arrive as Telegram messages)."""
+    tools = [GET_CURRENT_TIME, CALCULATE]
+    if reminders:
+        tools += [SET_REMINDER, LIST_REMINDERS, CANCEL_REMINDER]
+    tools += [
         LIST_FILES,
         READ_FILE,
         WRITE_FILE,

@@ -22,6 +22,7 @@ from .sandbox import Sandbox
 from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_api_token
 from .telegram import TelegramBot, TelegramClient
 from .tools.reminders import ReminderStore
+from .tools.search import SearchClient
 
 log = logging.getLogger("openellie.main")
 
@@ -89,6 +90,9 @@ def build_app():
         log.info("pruned %d messages older than %d days", expired, settings.memory_retention_days)
     allowlist = Allowlist(state / "telegram_allowlist.json")
     tg_token = get_telegram_bot_token() if settings.telegram_enabled else None
+    # One sandbox for every channel, so its one-program-at-a-time rule holds across them.
+    sandbox = make_sandbox(settings, state) if nim and settings.tools_enabled else None
+    search = SearchClient(settings.search_url) if settings.search_url else None
     bot = (
         TelegramBot(
             TelegramClient(tg_token),
@@ -100,7 +104,7 @@ def build_app():
             memory=memory,
             persona=persona,
             reminders=ReminderStore(state / "reminders.sqlite"),
-            sandbox=make_sandbox(settings, state),
+            sandbox=sandbox,
         )
         if tg_token
         else None
@@ -128,6 +132,9 @@ def build_app():
         memory=memory,
         ui_dir=default_ui_dir(),
         persona=persona,
+        workspace=state / "workspace",
+        sandbox=sandbox,
+        search=search,
     )
 
 

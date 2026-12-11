@@ -5,9 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
-import json
 import logging
-from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,22 +17,21 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .allowlist import Allowlist
+from .approvals import ApprovalCenter
 from .audit import AuditLog
 from .config import Settings
 from .memory import Memory
-from .nim import Message, NimClient, NimError
+from .nim import NimClient
 from .persona import Persona
 from .policy import Policy
 from .router import ModelRouter
 from .telegram import TelegramBot
+from .webchat import WEB_CHAT_ID, WEB_USER_ID, WebChat
 
 log = logging.getLogger("openellie.api")
 
 
-# Chat history for the web UI lives under one reserved chat id. Telegram chat ids are
-# positive for private chats, so -1 cannot collide with them.
-WEB_CHAT_ID = -1
-WEB_USER_ID = -1  # the web UI's own quota, separate from any Telegram user
+__all__ = ["WEB_CHAT_ID", "WEB_USER_ID", "create_app"]
 # Requests are small JSON; refuse big bodies before they are read or parsed.
 MAX_BODY_BYTES = 64 * 1024
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
@@ -67,6 +64,10 @@ class AllowRequest(BaseModel):
     user_id: int = Field(gt=0)
 
 
+class DecisionRequest(BaseModel):
+    approve: bool
+
+
 def create_app(
     settings: Settings,
     api_token: str,
@@ -78,12 +79,33 @@ def create_app(
     memory: Memory | None = None,
     ui_dir: Path | None = None,
     persona: Persona | None = None,
+    workspace: Path | None = None,
+    sandbox: object | None = None,
+    search: object | None = None,
 ) -> FastAPI:
+    """`workspace` turns on tools in the web chat (they need the private workspace folder)."""
     router = ModelRouter(nim, settings, audit) if nim else None
     persona = persona or Persona(None)
     # The same per-minute and daily limits as Telegram, so the NVIDIA quota is protected
     # on every path to the model.
     web_policy = Policy(settings, allowlist, audit or AuditLog(None))
+    approvals = ApprovalCenter(settings.confirm_timeout_s)
+    web_chat = (
+        WebChat(
+            settings,
+            router,
+            approvals,
+            memory=memory or Memory(None),
+            audit=audit or AuditLog(None),
+            persona=persona,
+            workspace=workspace,
+            sandbox=sandbox,
+            search=search,
+            admit_tool=web_policy.admit_tool,
+        )
+        if router
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -158,40 +180,40 @@ def create_app(
     async def ping() -> dict:
         return {"ok": True}
 
+    @app.get("/v1/status", dependencies=[Depends(require_token)])
+    async def status() -> dict:
+        return {
+            "version": __version__,
+            "model": settings.model if nim else None,
+            "heavy_model": settings.heavy_model if nim else None,
+            "telegram": bot is not None,
+            "tools": web_chat.tools if web_chat else [],
+            "web_search": search is not None and settings.web_tools_enabled,
+            "code_sandbox": sandbox is not None and settings.code_tools_enabled,
+            "pending_approvals": len(approvals.pending()),
+        }
+
     @app.post("/v1/chat", dependencies=[Depends(require_token)])
     async def chat(body: ChatRequest) -> StreamingResponse:
-        if router is None:
+        if web_chat is None:
             raise HTTPException(503, "No NVIDIA API key configured. Run: openellie onboard")
         if len(body.message) > settings.max_message_chars:
             raise HTTPException(413, "message too long")
         decision = web_policy.admit(WEB_USER_ID, body.message)
         if not decision.allowed:
             raise HTTPException(429, decision.reply or "limit reached")
+        return StreamingResponse(web_chat.stream(body.message), media_type="text/event-stream")
 
-        history = memory.history(WEB_CHAT_ID, settings.history_messages, 12_000) if memory else []
-        messages = [
-            Message("system", persona.system_prompt()),
-            *history,
-            Message("user", body.message),
-        ]
+    @app.get("/v1/approvals", dependencies=[Depends(require_token)])
+    async def approvals_pending() -> dict:
+        return {"approvals": approvals.pending()}
 
-        async def events() -> AsyncIterator[str]:
-            reply: list[str] = []
-            try:
-                async for delta in router.reply(messages):
-                    reply.append(delta)
-                    yield f"data: {json.dumps({'delta': delta})}\n\n"
-            except NimError as exc:
-                yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
-                return
-            answer = "".join(reply)
-            if memory:
-                memory.add_exchange(WEB_CHAT_ID, body.message, answer)
-            if audit:
-                audit.record("web_reply", chars_in=len(body.message), chars_out=len(answer))
-            yield "data: [DONE]\n\n"
-
-        return StreamingResponse(events(), media_type="text/event-stream")
+    @app.post("/v1/approvals/{approval_id}", dependencies=[Depends(require_token)])
+    async def approvals_decide(approval_id: str, body: DecisionRequest) -> dict:
+        # The id is the only thing a client sends back: what runs was stored when Ellie asked.
+        if approvals.decide(approval_id, body.approve) == "unknown":
+            raise HTTPException(404, "This request has expired or was already answered.")
+        return {"id": approval_id, "approved": body.approve}
 
     @app.get("/v1/chat/history", dependencies=[Depends(require_token)])
     async def chat_history() -> dict:

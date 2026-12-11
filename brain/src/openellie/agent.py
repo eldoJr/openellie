@@ -86,6 +86,9 @@ class ConfirmRequest:
 
 
 Confirmer = Callable[[ConfirmRequest], Awaitable[bool]]
+# Told when a tool starts ("start") and ends ("ok" or "error"), for progress displays.
+# It receives the tool name only, never arguments or results.
+Observer = Callable[[str, str], None]
 
 
 def format_result(name: str, text: str, untrusted: bool) -> str:
@@ -94,6 +97,12 @@ def format_result(name: str, text: str, untrusted: bool) -> str:
     safe = _RESULT_TAG.sub(lambda m: f"<\u200b{m.group(1)}tool_result", text)
     flag = ' untrusted="true"' if untrusted else ""
     return f'<tool_result name="{name}"{flag}>\n{safe}\n</tool_result>'
+
+
+def _phase(result: ToolResult) -> str:
+    if result.text in (DENIED, TOO_LONG):
+        return "declined"
+    return "error" if result.text.startswith("Error") else "ok"
 
 
 class Agent:
@@ -121,10 +130,13 @@ class Agent:
         vision: bool = False,
         prefer_heavy: bool = False,
         untrusted_input: bool = False,
+        observe: Observer | None = None,
     ) -> AgentRun:
         """`untrusted_input`: the request itself carries outside content (a file, a photo,
         a forwarded message), so it counts as tainted from the first tool call on."""
-        return AgentRun(self, list(messages), ctx, confirm, vision, prefer_heavy, untrusted_input)
+        return AgentRun(
+            self, list(messages), ctx, confirm, vision, prefer_heavy, untrusted_input, observe
+        )
 
     # ----- running one tool call -----
 
@@ -206,8 +218,10 @@ class AgentRun:
         vision: bool,
         prefer_heavy: bool,
         untrusted_input: bool = False,
+        observe: Observer | None = None,
     ):
         self._agent = agent
+        self._observe = observe
         self._untrusted_input = untrusted_input
         self._messages = messages
         self._ctx = ctx
@@ -269,7 +283,9 @@ class AgentRun:
                 if self.tool_calls > cfg.max_tool_calls:
                     result = ToolResult("Error: too many tool calls in one request.")
                 else:
+                    self._notify(call.name, "start")
                     result = await agent.execute(call, self._ctx, self._confirm, tainted)
+                    self._notify(call.name, _phase(result))
                 tainted = tainted or result.untrusted
                 self.read_untrusted = self.read_untrusted or result.untrusted
                 self._messages.append(
@@ -279,3 +295,11 @@ class AgentRun:
                         tool_call_id=call.id,
                     )
                 )
+
+    def _notify(self, tool: str, phase: str) -> None:
+        if self._observe is None:
+            return
+        try:
+            self._observe(tool, phase)
+        except Exception as exc:  # noqa: BLE001 - a display problem must not stop the run
+            log.warning("tool observer failed: %s", type(exc).__name__)
