@@ -84,8 +84,11 @@ class Agent:
         *,
         vision: bool = False,
         prefer_heavy: bool = False,
+        untrusted_input: bool = False,
     ) -> AgentRun:
-        return AgentRun(self, list(messages), ctx, confirm, vision, prefer_heavy)
+        """`untrusted_input`: the request itself carries outside content (a file, a photo,
+        a forwarded message), so it counts as tainted from the first tool call on."""
+        return AgentRun(self, list(messages), ctx, confirm, vision, prefer_heavy, untrusted_input)
 
     # ----- running one tool call -----
 
@@ -162,8 +165,10 @@ class AgentRun:
         confirm: Confirmer,
         vision: bool,
         prefer_heavy: bool,
+        untrusted_input: bool = False,
     ):
         self._agent = agent
+        self._untrusted_input = untrusted_input
         self._messages = messages
         self._ctx = ctx
         self._confirm = confirm
@@ -179,7 +184,7 @@ class AgentRun:
     async def _run(self) -> AsyncIterator[str]:
         agent, cfg = self._agent, self._agent.settings
         specs = agent.registry.specs()
-        tainted = False
+        tainted = self._untrusted_input
         for step in range(cfg.max_tool_steps + 1):
             last_step = step == cfg.max_tool_steps  # no tools offered: force a plain answer
             turn = agent.router.turn(

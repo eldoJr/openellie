@@ -314,9 +314,7 @@ async def test_a_planted_instruction_on_a_web_page_cannot_act_without_approval(t
     task = await start(bot, "summarise https://recipes.example/")
     _, cancel = await wait_for_buttons(fake)
     prompt = fake.sent("sendMessage")[0]["text"]
-    assert (
-        "wire money" in prompt and "⚠️ Earlier in this request I read content from outside" in prompt
-    )
+    assert "wire money" in prompt and "⚠️ This request involves content from outside" in prompt
     assert bot.reminders.pending(OWNER) == []  # nothing happened yet
     await bot.handle_update(callback(cancel))
     await task
@@ -334,7 +332,11 @@ async def test_due_reminders_are_delivered_once(tmp_path):
     bot.reminders.add(OWNER, OWNER, time.time() - 5, "stretch\x07")
     bot.reminders.add(OWNER, OWNER, time.time() + 3600, "later")
     assert await bot.deliver_due_reminders() == 1
-    assert fake.sent("sendMessage")[-1] == {"chat_id": OWNER, "text": "⏰ Reminder: stretch"}
+    assert fake.sent("sendMessage")[-1] == {
+        "chat_id": OWNER,
+        "text": "⏰ Reminder: stretch",
+        "link_preview_options": {"is_disabled": True},
+    }
     assert await bot.deliver_due_reminders() == 0  # not sent twice
     assert [r.text for r in bot.reminders.pending(OWNER)] == ["later"]
     assert any(e["kind"] == "reminder_sent" for e in bot.audit.recent())
@@ -465,10 +467,7 @@ async def test_after_reading_a_web_page_the_code_prompt_carries_the_warning(tmp_
     )
     task = await start(bot, "read https://x.example/")
     _, cancel = await wait_for_buttons(fake)
-    assert (
-        "⚠️ Earlier in this request I read content from outside"
-        in fake.sent("sendMessage")[0]["text"]
-    )
+    assert "⚠️ This request involves content from outside" in fake.sent("sendMessage")[0]["text"]
     await bot.handle_update(callback(cancel))
     await task
     assert sandbox.ran == []

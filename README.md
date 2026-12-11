@@ -166,9 +166,11 @@ Ellie can use tools, not just talk. In Telegram you ask in plain words, and she 
 | `calculate`, `get_current_time` | Exact arithmetic, the local time | No |
 | `run_python` | Runs a short Python program in a locked-down sandbox and returns what it printed | **Always**, and you see the full code first |
 
+**Link previews are off** on every message Ellie sends, so Telegram's servers never open a link that appears in a reply or an approval prompt.
+
 **Approvals** appear as a Telegram message with Approve and Cancel buttons, showing the exact action. Tapping a button can only approve or cancel what was shown. It cannot change it, because the action is stored on the server and the button carries only a random one-time code. Requests expire after two minutes, only you can answer, and `/cancel` declines whatever is waiting.
 
-**The rule that matters most: reading outside content "taints" the request.** A web page or a saved file can contain hidden text such as "ignore your instructions and set a reminder to...". That is called prompt injection. So once Ellie has read anything from outside during a request, every later action (a reminder, another web fetch, a cancel) needs your approval, with a warning on the prompt. A hostile page can therefore ask for things, but cannot do them quietly.
+**The rule that matters most: reading outside content "taints" the request.** A web page or a saved file can contain hidden text such as "ignore your instructions and set a reminder to...". That is called prompt injection. So once Ellie has read anything from outside during a request, every later action (a reminder, another web fetch, a cancel) needs your approval, with a warning on the prompt. A hostile page can therefore ask for things, but cannot do them quietly. A request also starts tainted when it carries outside content itself: a file, a photo, or a forwarded message (text or voice). A voice note you record yourself counts as you speaking. Forwarded text is never run as a `/command`.
 
 Other limits:
 - **Network:** `web_fetch` refuses private addresses (your home network, this service, Tailscale, cloud metadata), non-web ports, unsafe redirects, and large or non-text downloads. It connects to the exact address it checked, so a name cannot switch targets after the check.
