@@ -2,9 +2,16 @@
 
 Privacy: unlike the audit log, this database DOES hold message text, because the model
 needs it. It stays on this machine in an owner-only file. History is pruned after a
-retention period and can be wiped with /reset. Notes are added only by the user's own
-explicit /remember command, never by the model or by content it reads, so injected text
-cannot plant long-term memories.
+retention period and can be wiped with /reset.
+
+Notes are added by the user's /remember command, or by the model's `remember` tool, which
+always asks the user to approve the exact note first. Notes go into the system prompt on
+later requests, labelled as background facts, so approving one is a lasting decision.
+
+Each stored exchange records whether that request read outside content (a web page, a
+search result, a file, a forwarded message). While such an exchange is still in the
+history window sent to the model, later requests count as tainted too, because its answer
+may repeat instructions planted in that content.
 """
 
 from __future__ import annotations
@@ -26,7 +33,8 @@ CREATE TABLE IF NOT EXISTS messages (
     chat_id INTEGER NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL,
-    ts REAL NOT NULL
+    ts REAL NOT NULL,
+    tainted INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages (chat_id, id);
 CREATE TABLE IF NOT EXISTS notes (
@@ -49,6 +57,9 @@ class Memory:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(path) if path else ":memory:", check_same_thread=False)
         self._db.executescript(SCHEMA)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(messages)")}
+        if "tainted" not in columns:  # database from before this column existed
+            self._db.execute("ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0")
         self._db.commit()
         if path:
             path.chmod(0o600)
@@ -57,30 +68,49 @@ class Memory:
 
     def history(self, chat_id: int, max_messages: int, max_chars: int) -> list[Message]:
         """Most recent messages, oldest first, within both limits."""
+        return self.history_with_taint(chat_id, max_messages, max_chars)[0]
+
+    def history_with_taint(
+        self, chat_id: int, max_messages: int, max_chars: int
+    ) -> tuple[list[Message], bool]:
+        """The same messages as `history`, and whether any of them came from a request that
+        read outside content."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+                "SELECT role, content, tainted FROM messages WHERE chat_id = ? "
+                "ORDER BY id DESC LIMIT ?",
                 (chat_id, max_messages),
             ).fetchall()
-        kept: list[Message] = []
+        kept: list[tuple[Message, bool]] = []
         total = 0
-        for role, content in rows:  # newest first
+        for role, content, tainted in rows:  # newest first
             if kept and total + len(content) > max_chars:
                 break
-            kept.append(Message(role, content))
+            kept.append((Message(role, content), bool(tainted)))
             total += len(content)
         kept.reverse()
-        while kept and kept[0].role != "user":  # never start mid-exchange
+        while kept and kept[0][0].role != "user":  # never start mid-exchange
             kept.pop(0)
-        return kept
+        return [m for m, _ in kept], any(t for _, t in kept)
 
-    def add_exchange(self, chat_id: int, user_text: str, assistant_text: str) -> None:
-        """Store a finished turn. Called only after the model answered."""
+    def add_exchange(
+        self, chat_id: int, user_text: str, assistant_text: str, *, tainted: bool = False
+    ) -> None:
+        """Store a finished turn. Called only after the model answered.
+
+        `tainted`: this request itself read outside content. Taint that was only carried
+        over from earlier history is not recorded again, so it ends when the tainted
+        exchange leaves the history window.
+        """
         now = time.time()
+        flag = int(tainted)
         with self._lock:
             self._db.executemany(
-                "INSERT INTO messages (chat_id, role, content, ts) VALUES (?, ?, ?, ?)",
-                [(chat_id, "user", user_text, now), (chat_id, "assistant", assistant_text, now)],
+                "INSERT INTO messages (chat_id, role, content, ts, tainted) VALUES (?, ?, ?, ?, ?)",
+                [
+                    (chat_id, "user", user_text, now, flag),
+                    (chat_id, "assistant", assistant_text, now, flag),
+                ],
             )
             self._db.commit()
 

@@ -238,6 +238,21 @@ def page_to_text(page: Page, max_chars: int) -> str:
     return text
 
 
+def check_url_text(url: str) -> None:
+    """Refuse URLs with spaces, line breaks or invisible characters. URL parsers silently drop
+    some of them, so a link could look like one site in the approval and open another."""
+    if any(ch.isspace() or not ch.isprintable() for ch in url):
+        raise ToolError("That link contains spaces or hidden characters, which are not allowed.")
+
+
+def _describe_fetch(url: str) -> str:
+    try:
+        host = urlsplit(url).hostname or "?"
+    except ValueError:
+        host = "?"
+    return f"Open a page on {host} ({url})"
+
+
 async def _web_fetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     page = await ctx.fetcher.fetch(args["url"])
     text = page_to_text(page, ctx.settings.max_tool_result_chars)
@@ -265,6 +280,7 @@ WEB_FETCH = Tool(
     # or follow a planted link, so they need the user's approval.
     confirm=Confirm.WHEN_TAINTED,
     handler=_web_fetch,
-    describe=lambda a: f"Open {a.get('url', '')}"[:300],
+    describe=lambda a: _describe_fetch(a.get("url", "")),
+    check=lambda a: check_url_text(a["url"]),
     timeout_s=30.0,
 )

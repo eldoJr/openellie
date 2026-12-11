@@ -500,9 +500,11 @@ class TelegramBot:
             token = secrets.token_hex(8)
             future = asyncio.get_running_loop().create_future()
             self._confirms[token] = _PendingConfirm(user_id, chat_id, future)
-            text = "🛠 Ellie wants to do this:\n\n" + _plain(req.description, 400)
+            # The agent has already made these safe to show and checked they fit, so nothing
+            # is cut here: the user sees all of what will run.
+            text = "🛠 Ellie wants to do this:\n\n" + req.description
             if req.detail:
-                text += "\n\n" + _plain(req.detail, 3000)
+                text += "\n\n" + req.detail
             if req.tainted:
                 text += (
                     "\n\n⚠️ This request involves content from outside (a web page, search "
@@ -771,8 +773,10 @@ class TelegramBot:
     ) -> None:
         # Files and photos are outside content even when the user sends them, and so is
         # anything forwarded. A voice note the user recorded counts as the user speaking.
-        untrusted_input = forwarded or attachment is not None
-        history = self.memory.history(chat_id, self._settings.history_messages, MAX_HISTORY_CHARS)
+        own_outside_content = forwarded or attachment is not None
+        history, carried = self.memory.history_with_taint(
+            chat_id, self._settings.history_messages, MAX_HISTORY_CHARS
+        )
         system = SYSTEM_PROMPT + self.memory.notes_prompt(user_id)
         if attachment is None:
             user_turn = Message("user", forwarded_turn(text) if forwarded else text)
@@ -808,7 +812,9 @@ class TelegramBot:
                 self._confirmer(chat_id, user_id),
                 vision=vision,
                 prefer_heavy=asked_for_heavy,
-                untrusted_input=untrusted_input,
+                # Tainted from the start if this request carries outside content, or if
+                # recent history holds an answer written after reading some.
+                untrusted_input=own_outside_content or carried,
             )
         else:
             routed = self._router.reply(messages, vision=vision, prefer_heavy=asked_for_heavy)
@@ -836,7 +842,8 @@ class TelegramBot:
         if forwarded:
             # Like files: keep a marker, not the outside text, so it is not replayed later.
             stored = "[forwarded voice note]" if voice_in else "[forwarded message]"
-        self.memory.add_exchange(chat_id, stored, answer)
+        read_outside = own_outside_content or getattr(routed, "read_untrusted", False)
+        self.memory.add_exchange(chat_id, stored, answer, tainted=read_outside)
         self.audit.record(
             "reply",
             user_id=user_id,

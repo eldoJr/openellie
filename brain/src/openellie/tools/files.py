@@ -22,6 +22,7 @@ WRITE_EXTENSIONS = {
 MAX_FILE_BYTES = 200_000
 MAX_WORKSPACE_BYTES = 20_000_000
 MAX_DEPTH = 3
+MAX_WRITE_CHARS = 3000
 MAX_LISTED = 100
 COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}")
 
@@ -164,13 +165,15 @@ WRITE_FILE = Tool(
     name="write_file",
     description=(
         "Write a plain-text file in Ellie's private workspace folder (notes, lists, drafts). "
-        "mode 'create' fails if the file exists, 'overwrite' replaces it, 'append' adds to it."
+        "mode 'create' fails if the file exists, 'overwrite' replaces it, 'append' adds to it. "
+        "Each call can write up to 3000 characters; write longer files in parts with append."
     ),
     parameters={
         "type": "object",
         "properties": {
             "path": {"type": "string", "minLength": 1, "maxLength": 200},
-            "content": {"type": "string", "maxLength": 100_000},
+            # Small enough that the whole content fits in the approval message.
+            "content": {"type": "string", "maxLength": MAX_WRITE_CHARS},
             "mode": {"type": "string", "enum": ["create", "overwrite", "append"]},
         },
         "required": ["path", "content"],
@@ -178,8 +181,6 @@ WRITE_FILE = Tool(
     permission=Permission.WRITE,
     confirm=Confirm.ALWAYS,
     handler=_write_file,
-    describe=lambda a: (
-        f"{a.get('mode', 'create').capitalize()} the file {a.get('path', '')} "
-        f"({len(a.get('content', ''))} characters). Starts with: {a.get('content', '')[:120]!r}"
-    )[:400],
+    describe=lambda a: f"{a.get('mode', 'create').capitalize()} the file {a.get('path', '')} with:",
+    detail=lambda a: str(a.get("content", "")),
 )

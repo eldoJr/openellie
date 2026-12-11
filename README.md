@@ -166,6 +166,10 @@ Ellie can use tools, not just talk. In Telegram you ask in plain words, and she 
 | `calculate`, `get_current_time` | Exact arithmetic, the local time | No |
 | `run_python` | Runs a short Python program in a locked-down sandbox and returns what it printed | **Always**, and you see the full code first |
 
+**What you approve is exactly what runs.** Approval prompts are never cut short: links are shown with their real site first, line breaks inside a field show as ⏎, invisible characters show as �, and code or file content is shown in full with its size, every line behind a │ gutter. Links containing spaces or hidden characters are refused outright. An action too long to show in one message is refused, so `write_file` writes at most 3000 characters per call.
+
+**Caution carries over briefly.** After Ellie reads outside content, the next few requests also ask before acting, for as long as that exchange is in her recent history (the last 20 messages). `/reset` ends it at once.
+
 **Link previews are off** on every message Ellie sends, so Telegram's servers never open a link that appears in a reply or an approval prompt.
 
 **Approvals** appear as a Telegram message with Approve and Cancel buttons, showing the exact action. Tapping a button can only approve or cancel what was shown. It cannot change it, because the action is stored on the server and the button carries only a random one-time code. Requests expire after two minutes, only you can answer, and `/cancel` declines whatever is waiting.

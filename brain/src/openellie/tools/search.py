@@ -221,6 +221,6 @@ WEB_SEARCH = Tool(
     # carry stolen data. Then the user must approve.
     confirm=Confirm.WHEN_TAINTED,
     handler=_web_search,
-    describe=lambda a: f"Search the web for: {a.get('query', '')}"[:300],
+    describe=lambda a: f"Search the web for: {' '.join(a.get('query', '').split())}",
     timeout_s=30.0,
 )

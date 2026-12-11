@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import math
 import operator
 from typing import Any
@@ -33,6 +34,10 @@ GET_CURRENT_TIME = Tool(
 MAX_EXPRESSION_CHARS = 200
 MAX_EXPONENT = 1000
 MAX_DIGITS = 1000
+# Whole numbers in Python have no size limit, so a short expression can ask for a number with
+# billions of digits and keep the CPU busy for minutes. Each step is checked BEFORE it runs.
+MAX_INT_BITS = 4000  # about 1200 digits
+MAX_ROUND_DIGITS = 100
 
 _BINARY = {
     ast.Add: operator.add,
@@ -89,6 +94,8 @@ def _eval(node: ast.AST) -> float | int:
         left, right = _eval(node.left), _eval(node.right)
         if isinstance(node.op, ast.Pow) and abs(right) > MAX_EXPONENT:
             raise ToolError("That exponent is too large.")
+        if _too_big(node.op, left, right):
+            raise ToolError("That result would be too large.")
         return _BINARY[type(node.op)](left, right)
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
         return _UNARY[type(node.op)](_eval(node.operand))
@@ -99,12 +106,36 @@ def _eval(node: ast.AST) -> float | int:
         and not node.keywords
         and len(node.args) <= 4
     ):
-        return _FUNCTIONS[node.func.id](*[_eval(a) for a in node.args])
+        args = [_eval(a) for a in node.args]
+        if (
+            node.func.id == "round"
+            and len(args) > 1
+            and (not isinstance(args[1], int) or abs(args[1]) > MAX_ROUND_DIGITS)
+        ):
+            raise ToolError("round() takes at most 100 digits.")
+        return _FUNCTIONS[node.func.id](*args)
     raise ToolError("Only plain arithmetic is allowed.")
 
 
+def _too_big(op: ast.operator, left: float, right: float) -> bool:
+    """True if a multiplication or power would certainly give a result too big to compute.
+    Floats overflow to an error on their own, quickly, so only whole numbers are checked."""
+    if not (isinstance(left, int) and isinstance(right, int)) or not left or not right:
+        return False
+    if isinstance(op, ast.Pow):
+        # (bits - 1) * exponent + 1 is a lower bound on the size of the result.
+        return (
+            right > 0 and abs(left) > 1 and (abs(left).bit_length() - 1) * right + 1 > MAX_INT_BITS
+        )
+    if isinstance(op, ast.Mult):
+        return abs(left).bit_length() + abs(right).bit_length() - 1 > MAX_INT_BITS
+    return False
+
+
 async def _calculate(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-    value = evaluate(args["expression"])
+    # In a worker thread as a second line of defence: even an unforeseen slow case cannot
+    # stop the bot, the approvals or the web UI from answering.
+    value = await asyncio.to_thread(evaluate, args["expression"])
     if isinstance(value, float):
         value = round(value, 12)
     return ToolResult(str(value))
@@ -125,7 +156,7 @@ CALCULATE = Tool(
     permission=Permission.READ,
     confirm=Confirm.NEVER,
     handler=_calculate,
-    describe=lambda a: f"Calculate {a.get('expression', '')}"[:200],
+    describe=lambda a: f"Calculate {a.get('expression', '')}",
 )
 
 # ----- remember a note -----
@@ -153,5 +184,6 @@ REMEMBER = Tool(
     permission=Permission.WRITE,
     confirm=Confirm.ALWAYS,  # long-term memory shapes every later answer, so always ask
     handler=_remember,
-    describe=lambda a: f"Save this note to your memory: {a.get('text', '')}"[:300],
+    # Shown exactly as it will be stored (memory joins whitespace into single spaces).
+    describe=lambda a: f"Save this note to your memory: {' '.join(a.get('text', '').split())}",
 )

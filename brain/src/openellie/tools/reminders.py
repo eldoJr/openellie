@@ -166,7 +166,7 @@ SET_REMINDER = Tool(
     describe=lambda a: (
         f"Set a reminder: {a.get('text', '')} "
         f"({'in ' + str(a['delay_minutes']) + ' min' if 'delay_minutes' in a else 'at ' + str(a.get('at'))})"
-    )[:300],
+    ),
 )
 
 

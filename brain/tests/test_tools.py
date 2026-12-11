@@ -307,5 +307,10 @@ def test_workspace_folder_is_private(tmp_path):
 
 
 def test_write_approval_text_shows_what_will_happen(tmp_path):
-    text = files.WRITE_FILE.describe({"path": "a.txt", "content": "hello world", "mode": "append"})
-    assert "Append" in text and "a.txt" in text and "11 characters" in text and "hello" in text
+    from openellie.agent import format_block
+
+    args = {"path": "a.txt", "content": "hello world", "mode": "append"}
+    text = files.WRITE_FILE.describe(args) + "\n" + format_block(files.WRITE_FILE.detail(args))
+    assert (
+        "Append" in text and "a.txt" in text and "11 characters" in text and "hello world" in text
+    )

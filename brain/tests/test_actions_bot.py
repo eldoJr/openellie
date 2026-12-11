@@ -390,7 +390,8 @@ async def test_the_user_sees_the_full_code_and_declining_runs_nothing(tmp_path):
     task = await start(bot, "sum the squares up to 9 with code")
     _, cancel = await wait_for_buttons(fake)
     prompt = fake.sent("sendMessage")[0]["text"]
-    assert "Run this Python program in the sandbox" in prompt and CODE in prompt
+    assert "Run this Python program in the sandbox" in prompt
+    assert all(f"│ {line}" in prompt for line in CODE.splitlines())  # every line, behind a gutter
     assert "⚠️" not in prompt
     assert sandbox.ran == []  # nothing runs before approval
     await bot.handle_update(callback(cancel))

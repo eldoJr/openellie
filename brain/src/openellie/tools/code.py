@@ -29,19 +29,24 @@ def validate_code(code: str) -> str:
     return code
 
 
+def _describe_status(result) -> str:
+    if result.killed == "timeout":
+        return f"The program was stopped after {result.seconds:g} seconds (time limit)."
+    if result.killed == "memory":
+        return "The program was stopped because it used too much memory."
+    if result.killed == "output":
+        return "The program was stopped because it printed far too much."
+    if result.killed == "disk":
+        return "The program was stopped because it wrote too much to disk."
+    return f"exit code: {result.exit_code}"
+
+
 async def _run_python(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if ctx.sandbox is None:
         raise ToolError("Running code is not available on this machine.")
     code = validate_code(args["code"])
     result = await ctx.sandbox.run(code)
-    if result.killed == "timeout":
-        status = f"The program was stopped after {result.seconds:g} seconds (time limit)."
-    elif result.killed == "memory":
-        status = "The program was stopped because it used too much memory."
-    elif result.killed == "output":
-        status = "The program was stopped because it printed far too much."
-    else:
-        status = f"exit code: {result.exit_code}"
+    status = _describe_status(result)
     parts = [status]
     if result.stdout:
         parts.append(f"--- stdout ---\n{result.stdout.rstrip()}")

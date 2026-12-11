@@ -30,6 +30,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 import time
@@ -44,6 +45,7 @@ MAX_FILE_BYTES = 5_000_000  # largest file the program may create in its scratch
 MAX_OPEN_FILES = 64
 WATCH_INTERVAL_S = 0.02  # memory is polled this often (a cheap system call, not a process)
 PROC_PIDTASKINFO = 4
+DISK_CHECK_EVERY = 10  # check the scratch folder's size every 10th memory poll (about 0.2 s)
 
 
 class SandboxError(Exception):
@@ -55,7 +57,7 @@ class RunResult:
     stdout: str
     stderr: str
     exit_code: int | None  # None if the program was killed
-    killed: str | None  # "timeout", "memory" or "output", else None
+    killed: str | None  # "timeout", "memory", "output" or "disk", else None
     seconds: float
     truncated: bool
 
@@ -115,6 +117,47 @@ def _task_info():
         return None
 
 
+def unlock_and_measure(root: Path) -> tuple[int, int]:
+    """Disk space used under `root` and the number of entries in it.
+
+    The program inside may make folders unreadable (chmod 0, or mkdir with mode 0) to hide
+    files from this count and from cleanup. As the owner we can always open them up again,
+    so every real folder is set to 0700 while walking. Links are never followed and never
+    changed: `follow_symlinks=False` means a link can only ever affect itself, not a file
+    outside the scratch folder.
+    """
+    used = entries = 0
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        try:
+            os.chmod(folder, 0o700, follow_symlinks=False)
+            items = list(os.scandir(folder))
+        except OSError:
+            continue  # vanished while the program runs
+        for item in items:
+            entries += 1
+            try:
+                info = item.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(Path(item.path))
+            else:
+                used += info.st_blocks * 512  # real disk use, so sparse files are not overcounted
+    return used, entries
+
+
+def remove_tree(path: Path) -> None:
+    """Delete a scratch folder even if the program inside locked parts of it."""
+    if not path.exists():
+        return
+    unlock_and_measure(path)
+    shutil.rmtree(path, ignore_errors=True)
+    if path.exists():
+        log.warning("could not fully remove sandbox folder %s", path.name)
+
+
 class Sandbox:
     def __init__(
         self,
@@ -123,12 +166,16 @@ class Sandbox:
         timeout_s: float = 10.0,
         max_output_bytes: int = 20_000,
         max_memory_mb: int = 512,
+        max_scratch_mb: int = 50,
+        max_scratch_entries: int = 5000,
         python: Path | None = None,
     ):
         self._base = base_dir
         self._timeout = timeout_s
         self._max_output = max_output_bytes
         self._max_memory_kb = max_memory_mb * 1024
+        self._max_scratch_bytes = max_scratch_mb * 1024 * 1024
+        self._max_scratch_entries = max_scratch_entries
         # Always the real interpreter, never the virtual environment's copy: the venv's
         # packages (this service's own dependencies) must not be importable from the sandbox.
         real = Path(os.path.realpath(python or sys._base_executable))
@@ -186,13 +233,22 @@ class Sandbox:
         async with self._one_at_a_time:  # one program at a time keeps the Mac responsive
             self._base.mkdir(parents=True, exist_ok=True)
             self._base.chmod(0o700)
+            await asyncio.to_thread(self._sweep)  # leftovers from a crash or a killed service
             workdir = Path(tempfile.mkdtemp(dir=self._base)).resolve()
             try:
                 script = workdir / "job.py"
                 script.write_text(code, encoding="utf-8")
                 return await self._execute(workdir, script)
             finally:
-                shutil.rmtree(workdir, ignore_errors=True)
+                await asyncio.to_thread(remove_tree, workdir)
+
+    def _sweep(self) -> None:
+        """Delete everything left in the sandbox folder. Only runs while no program runs."""
+        for child in self._base.iterdir():
+            if child.is_symlink() or not child.is_dir():
+                child.unlink(missing_ok=True)
+            else:
+                remove_tree(child)
 
     async def _execute(self, workdir: Path, script: Path) -> RunResult:
         env = {  # nothing from our environment: no keys, no tokens
@@ -243,6 +299,7 @@ class Sandbox:
             return bytes(kept)
 
         async def watch() -> None:
+            polls = 0
             while proc.returncode is None:
                 if time.monotonic() - started > self._timeout:
                     kill("timeout")
@@ -250,6 +307,12 @@ class Sandbox:
                 if await self._rss_kb(proc.pid) > self._max_memory_kb:
                     kill("memory")
                     return
+                polls += 1
+                if polls % DISK_CHECK_EVERY == 0:
+                    used, entries = await asyncio.to_thread(unlock_and_measure, workdir)
+                    if used > self._max_scratch_bytes or entries > self._max_scratch_entries:
+                        kill("disk")
+                        return
                 await asyncio.sleep(WATCH_INTERVAL_S)
 
         watcher = asyncio.create_task(watch())

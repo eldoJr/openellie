@@ -15,7 +15,13 @@ Watch for:
 > **Fix status (updated after the review):**
 > - High 1 (untrusted input did not set taint): **fixed.** Files, photos and forwarded messages (text or voice) now start the request tainted. Forwarded text is wrapped as labelled untrusted data, is never run as a `/command`, and is stored in history only as a `[forwarded message]` marker. Decision: a voice note the user recorded counts as the user speaking and does not taint. Tests: `brain/tests/test_untrusted_input.py`.
 > - High 2 (Telegram link previews): **fixed.** Every `sendMessage` and `editMessageText` sends `link_preview_options: {"is_disabled": true}`. Tested against a mock; not yet confirmed against the live Telegram API.
-> - Medium and Low findings: open.
+> - Medium 3 (newline in a URL hides the real host): **fixed.** URLs with spaces, line breaks or invisible characters are refused before any approval is asked, and the prompt names the parsed host first.
+> - Medium 4 (approval text truncated): **fixed.** Nothing is cut any more. One-line fields show line breaks as a visible marker and invisible characters as a replacement mark; code and file content are shown in full, with their size and a gutter on every line. An action that does not fit in one message is refused, and `write_file` takes at most 3000 characters per call (longer files are written in parts).
+> - Medium 5 (tainted answers replayed as trusted history): **fixed.** Each exchange records whether its request read outside content. While such an exchange is in the history window, later requests start tainted. `/reset` clears it, and it ends on its own when the exchange leaves the window.
+> - Medium 6 (`remember`): **partly fixed.** The full note is shown, exactly as it will be stored, and the `memory.py` docstring is corrected. Notes still go into the system prompt (moving them to a user-role block is not done, because the model's behaviour with that layout is untested).
+> - Medium 7 (calculator freezes the service): **fixed.** Multiplications and powers are refused before they run if the result would exceed about 1200 digits, `round` is capped at 100 digits, and the calculator runs in a worker thread.
+> - Medium 8 (sandbox cleanup and disk): **fixed.** Cleanup unlocks folders the program locked (never following links), leftovers are swept before each run, and a run is stopped if its scratch folder passes 50 MB or 5000 entries. Also verified: the sandbox refuses hard links to files outside it.
+> - Low findings: open.
 
 ## High-level view
 

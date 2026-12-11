@@ -40,6 +40,40 @@ DENIED = (
 )
 _RESULT_TAG = re.compile(r"<(/?)\s*tool_result", re.IGNORECASE)
 
+# What the user approves must be what runs, so approval text is never cut. An action whose
+# description and details do not fit in one chat message (with room for the header and the
+# warning) is refused instead, and the model is asked to use shorter arguments.
+APPROVAL_MAX_CHARS = 3500
+TOO_LONG = (
+    "Error: this action is too long to show in full for approval, so it was not done. "
+    "Use shorter arguments. For long files, write them in parts with mode append."
+)
+
+
+def one_line(text: str) -> str:
+    """A field shown on one line. Line breaks become a visible marker, so an argument cannot
+    add fake lines (such as "Approved") to the prompt. Invisible and control characters,
+    which could make the text read differently from what runs, become a replacement mark."""
+    out = []
+    for ch in text:
+        if ch in "\r\n":
+            out.append(" ⏎ ")
+        elif ch.isprintable():
+            out.append(ch)
+        else:
+            out.append("\ufffd")
+    return "".join(out)
+
+
+def format_block(text: str) -> str:
+    """A multi-line value (code, file content), with its size and every line behind a gutter,
+    so nothing inside it can pass for the prompt's own text."""
+    lines = text.split("\n")
+    body = "\n".join(
+        "│ " + "".join(ch if ch.isprintable() else "\ufffd" for ch in line) for line in lines
+    )
+    return f"({len(text)} characters, {len(lines)} lines)\n{body}"
+
 
 @dataclass(frozen=True)
 class ConfirmRequest:
@@ -113,8 +147,12 @@ class Agent:
             return ToolResult("Error: the daily limit for tool use is reached.")
 
         if tool.confirm is Confirm.ALWAYS or (tool.confirm is Confirm.WHEN_TAINTED and tainted):
-            detail = tool.detail(args) if tool.detail else ""
-            approved = await self._ask(tool.name, tool.describe(args), detail, tainted, confirm)
+            description = one_line(tool.describe(args))
+            detail = format_block(tool.detail(args)) if tool.detail else ""
+            if len(description) + len(detail) > APPROVAL_MAX_CHARS:
+                self.audit.record("tool_denied", tool=tool.name, reason="too_long_to_show")
+                return ToolResult(TOO_LONG)
+            approved = await self._ask(tool.name, description, detail, tainted, confirm)
             if not approved:
                 self.audit.record("tool_denied", tool=tool.name, reason="not_approved")
                 return ToolResult(DENIED)
@@ -177,6 +215,9 @@ class AgentRun:
         self.model: str | None = None
         self.fell_back_from: str | None = None
         self.tool_calls = 0
+        # True once a tool in this run returned outside content (not counting taint that
+        # the request started with).
+        self.read_untrusted = False
 
     def __aiter__(self) -> AsyncIterator[str]:
         return self._run()
@@ -228,6 +269,7 @@ class AgentRun:
                 else:
                     result = await agent.execute(call, self._ctx, self._confirm, tainted)
                 tainted = tainted or result.untrusted
+                self.read_untrusted = self.read_untrusted or result.untrusted
                 self._messages.append(
                     Message(
                         "tool",
