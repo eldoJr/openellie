@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from pathlib import Path
@@ -14,11 +15,32 @@ from .audit import AuditLog
 from .config import ConfigError, ensure_state_dir, load_settings, state_dir
 from .memory import Memory
 from .nim import NimClient
+from .sandbox import Sandbox
 from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_api_token
 from .telegram import TelegramBot, TelegramClient
 from .tools.reminders import ReminderStore
 
 log = logging.getLogger("openellie.main")
+
+
+def make_sandbox(settings, state):
+    """A working code sandbox, or None. It is only used after it proves it isolates code."""
+    if not settings.code_tools_enabled or not Sandbox.available():
+        return None
+
+    def build() -> Sandbox:
+        return Sandbox(
+            state / "sandbox",
+            timeout_s=settings.sandbox_timeout_s,
+            max_output_bytes=settings.sandbox_max_output,
+            max_memory_mb=settings.sandbox_memory_mb,
+        )
+
+    if asyncio.run(build().selftest()):  # a throwaway instance: the real one is created fresh
+        log.info("Code sandbox ready (run_python is on, and always asks first)")
+        return build()
+    log.warning("Code sandbox self-test FAILED. run_python is off.")
+    return None
 
 
 def default_ui_dir() -> Path | None:
@@ -72,6 +94,7 @@ def build_app():
             audit=audit,
             memory=memory,
             reminders=ReminderStore(state / "reminders.sqlite"),
+            sandbox=make_sandbox(settings, state),
         )
         if tg_token
         else None

@@ -26,7 +26,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from ..config import Settings
     from ..memory import Memory
+    from ..sandbox import Sandbox
     from .reminders import ReminderStore
+    from .search import SearchClient
     from .web import SafeFetcher
 
 
@@ -64,6 +66,8 @@ class ToolContext:
     workspace: Path
     fetcher: SafeFetcher
     now: Callable[[], datetime]
+    sandbox: Sandbox | None = None
+    search: SearchClient | None = None
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[ToolResult]]
@@ -78,7 +82,10 @@ class Tool:
     confirm: Confirm
     handler: Handler
     describe: Callable[[dict[str, Any]], str]  # one plain sentence shown when asking approval
+    detail: Callable[[dict[str, Any]], str] | None = None  # full text shown under it (code)
     timeout_s: float = 20.0
+    # Extra argument check that runs BEFORE the user is asked to approve. Raises ToolError.
+    check: Callable[[dict[str, Any]], None] | None = None
 
     def spec(self) -> dict[str, Any]:
         """The definition sent to the model (OpenAI function-calling format)."""

@@ -46,6 +46,7 @@ class ConfirmRequest:
     tool: str
     description: str  # one plain sentence describing the exact action
     tainted: bool  # outside content was read earlier in this turn
+    detail: str = ""  # the full text of what will run (code), shown under the description
 
 
 Confirmer = Callable[[ConfirmRequest], Awaitable[bool]]
@@ -97,6 +98,8 @@ class Agent:
         try:
             args = json.loads(call.arguments or "{}")
             args = validate_args(tool.parameters, args)
+            if tool.check:
+                tool.check(args)
         except json.JSONDecodeError:
             return ToolResult("Error: the arguments were not valid JSON.")
         except ToolError as exc:
@@ -107,7 +110,8 @@ class Agent:
             return ToolResult("Error: the daily limit for tool use is reached.")
 
         if tool.confirm is Confirm.ALWAYS or (tool.confirm is Confirm.WHEN_TAINTED and tainted):
-            approved = await self._ask(tool.name, tool.describe(args), tainted, confirm)
+            detail = tool.detail(args) if tool.detail else ""
+            approved = await self._ask(tool.name, tool.describe(args), detail, tainted, confirm)
             if not approved:
                 self.audit.record("tool_denied", tool=tool.name, reason="not_approved")
                 return ToolResult(DENIED)
@@ -133,9 +137,11 @@ class Agent:
             )
         return result
 
-    async def _ask(self, name: str, description: str, tainted: bool, confirm: Confirmer) -> bool:
+    async def _ask(
+        self, name: str, description: str, detail: str, tainted: bool, confirm: Confirmer
+    ) -> bool:
         try:
-            return await confirm(ConfirmRequest(name, description, tainted))
+            return await confirm(ConfirmRequest(name, description, tainted, detail))
         except Exception as exc:  # noqa: BLE001 - if asking fails, the answer is no
             log.warning("confirmation failed: %s", type(exc).__name__)
             return False

@@ -38,9 +38,11 @@ from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
 from .policy import Policy
 from .router import ModelRouter
+from .sandbox import Sandbox
 from .tools import ToolContext, default_registry
 from .tools.files import ensure_workspace
 from .tools.reminders import ReminderStore
+from .tools.search import SearchClient
 from .tools.web import SafeFetcher
 
 # These log full request URLs, which contain the bot token.
@@ -281,6 +283,7 @@ class TelegramBot:
         memory: Memory | None = None,
         reminders: ReminderStore | None = None,
         fetcher: SafeFetcher | None = None,
+        sandbox: Sandbox | None = None,
     ):
         self.client = client
         self.allowlist = allowlist
@@ -301,10 +304,12 @@ class TelegramBot:
         self._fetcher = fetcher or SafeFetcher(max_bytes=settings.web_fetch_max_bytes)
         self._workspace = ensure_workspace(state_dir / "workspace")
         self._confirms: dict[str, _PendingConfirm] = {}
+        self._sandbox = sandbox
+        self._search = SearchClient(settings.search_url) if settings.search_url else None
         self._agent = (
             Agent(
                 self._router,
-                default_registry(settings),
+                default_registry(settings, sandbox, self._search),
                 settings,
                 self.audit,
                 admit_tool=self._policy.admit_tool,
@@ -457,6 +462,8 @@ class TelegramBot:
             future = asyncio.get_running_loop().create_future()
             self._confirms[token] = _PendingConfirm(user_id, chat_id, future)
             text = "🛠 Ellie wants to do this:\n\n" + _plain(req.description, 400)
+            if req.detail:
+                text += "\n\n" + _plain(req.detail, 3000)
             if req.tainted:
                 text += (
                     "\n\n⚠️ Earlier in this request I read content from outside (a web page "
@@ -746,6 +753,8 @@ class TelegramBot:
                 workspace=self._workspace,
                 fetcher=self._fetcher,
                 now=lambda: datetime.now().astimezone(),
+                sandbox=self._sandbox,
+                search=self._search,
             )
             routed = self._agent.run(
                 messages,

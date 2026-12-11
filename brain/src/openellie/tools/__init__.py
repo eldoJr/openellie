@@ -5,8 +5,10 @@ from __future__ import annotations
 from ..config import Settings
 from .base import Confirm, Permission, Tool, ToolContext, ToolError, ToolResult
 from .basic import CALCULATE, GET_CURRENT_TIME, REMEMBER
+from .code import make_run_python
 from .files import LIST_FILES, READ_FILE, WRITE_FILE
 from .reminders import CANCEL_REMINDER, LIST_REMINDERS, SET_REMINDER
+from .search import WEB_SEARCH
 from .web import WEB_FETCH
 
 __all__ = [
@@ -36,7 +38,9 @@ class ToolRegistry:
         return [tool.spec() for tool in self._tools.values()]
 
 
-def default_registry(settings: Settings) -> ToolRegistry:
+def default_registry(
+    settings: Settings, sandbox: object | None = None, search: object | None = None
+) -> ToolRegistry:
     tools = [
         GET_CURRENT_TIME,
         CALCULATE,
@@ -50,4 +54,8 @@ def default_registry(settings: Settings) -> ToolRegistry:
     ]
     if settings.web_tools_enabled:
         tools.append(WEB_FETCH)
+    if search is not None and settings.web_tools_enabled:
+        tools.append(WEB_SEARCH)
+    if sandbox is not None and settings.code_tools_enabled:
+        tools.append(make_run_python(Confirm(settings.code_confirm)))
     return ToolRegistry(tools)

@@ -158,11 +158,13 @@ Ellie can use tools, not just talk. In Telegram you ask in plain words, and she 
 | Tool | What it does | Asks you first? |
 | --- | --- | --- |
 | `set_reminder`, `list_reminders`, `cancel_reminder` | Reminders that survive restarts and arrive as a Telegram message | Only after outside content was read (see below) |
+| `web_search` | Searches the web through your own SearXNG server (see below) | Only after outside content was read |
 | `web_fetch` | Opens a public web page or text file and reads it | Only after outside content was read |
 | `read_file`, `list_files` | Reads from a private workspace folder, `~/.openellie/workspace` | No |
 | `write_file` | Writes plain-text files in that workspace only | **Always** |
 | `remember` | Saves a long-term note about you | **Always** |
 | `calculate`, `get_current_time` | Exact arithmetic, the local time | No |
+| `run_python` | Runs a short Python program in a locked-down sandbox and returns what it printed | **Always**, and you see the full code first |
 
 **Approvals** appear as a Telegram message with Approve and Cancel buttons, showing the exact action. Tapping a button can only approve or cancel what was shown. It cannot change it, because the action is stored on the server and the button carries only a random one-time code. Requests expire after two minutes, only you can answer, and `/cancel` declines whatever is waiting.
 
@@ -173,8 +175,28 @@ Other limits:
 - **Files:** only the workspace folder. No `..`, no absolute paths, no symlinks, text types only, 200 KB per file, 20 MB total.
 - **Bounds:** at most 5 tool rounds and 8 tool calls per request, a 200-call daily cap, 20-second tool timeouts, and results cut to 6000 characters.
 - **Audit:** the log records which tool ran, whether it worked, how long it took, and for web fetches the host name. It never records arguments, file contents or page text.
-- **Not built yet:** running code, shell commands, calendar or email access, web search (needs a search provider and key). Tools are off in the web UI chat and only work in Telegram, where the approval buttons live.
+- **Not built yet:** shell commands, calendar or email access. Tools are off in the web UI chat and only work in Telegram, where the approval buttons live.
 - Switch tools off with `tools_enabled = false`, or just the web tool with `web_tools_enabled = false`, in `config.toml`.
+
+**Web search (`web_search`) uses SearXNG**, an open-source metasearch engine (AGPL-3.0) that runs on your Mac. No API key and no account. It asks several search engines for you and returns results as JSON.
+
+```bash
+scripts/searxng.sh install    # once: downloads SearXNG into ~/.openellie/searxng
+scripts/searxng.sh start      # runs it on http://127.0.0.1:8888, this machine only
+```
+
+Then add `search_url = "http://127.0.0.1:8888"` to `~/.openellie/config.toml` and restart the brain. Without that line the tool is simply not offered.
+
+- What leaves your Mac: the search words, which SearXNG passes on to the engines it uses (Google, Bing and others). Ellie keeps the query out of the audit log.
+- Search results are text from arbitrary websites, so they are marked untrusted. After a search, any action or further request needs your approval, because a second search or fetch could carry data out in its words or address.
+- The script pins the SearXNG version that was tested. Plain `http` is accepted only for a server on this machine; anything else must use `https`.
+- Some engines refuse automated queries at times (DuckDuckGo returned a CAPTCHA in testing). SearXNG simply uses the others, and Ellie mentions which ones did not answer.
+
+**The code sandbox (`run_python`).** The program runs in a fresh scratch folder under a macOS Seatbelt profile (`sandbox-exec`) that denies everything and allows only what Python needs to start. The kernel then refuses all network access (including DNS), any file outside the scratch folder (your home folder, the Keychain, `~/.openellie`), starting other programs, forking, and signalling other processes. Only the standard library is available: no pip packages, and not this service's own code. The environment is empty, so no keys or tokens. It stops at 10 seconds, 512 MB of memory (watched every 20 ms), 20 KB of output and 5 MB per file. One program runs at a time, and the scratch folder is deleted afterwards.
+
+What you approve is exactly what runs. The code may only contain plain printable characters and newlines, because invisible or right-to-left control characters could make the code shown on screen differ from the code that executes. Code with such characters is refused before you are asked. At start-up the brain runs a **self-test** with real attacks (connect out, read a canary file, write outside) and leaves `run_python` off if any attack succeeds.
+
+Honest limits: Seatbelt is a process sandbox, not a virtual machine. Apple marks the `sandbox-exec` command deprecated, though it still works. A bug in the macOS kernel could defeat it, which is why running code always asks first (`code_confirm = "when_tainted"` relaxes that, and `code_tools_enabled = false` turns the tool off). A stronger option, a container (Docker) or a virtual machine, is not built. Docker's command-line tool is installed on this Mac but its background service was not running.
 
 ### 5. Guided setup
 
@@ -263,6 +285,7 @@ Layout:
 brain/   Python FastAPI service (config, secrets, NIM client, Telegram, policy, audit, local API)
          brain/scripts/bench_ttft.py measures time to first token
 web/     Angular web UI (login, chat, status, approvals, audit log)
+scripts/ Helper scripts (searxng.sh sets up web search)
 ios/     iPhone app plan and folder structure (no code yet, see ios/README.md)
 cli/     Rust terminal app (onboard, status, chat, telegram, allow, deny, audit, doctor)
 docs/    Study notes and open questions (docs/STUDY.md)
@@ -369,10 +392,12 @@ Security notes for this stack:
 6. **Images and documents (built, image path not yet verified live):** Telegram photos, JPEG/PNG/WebP files and plain text files go to the Heavy model, labelled as untrusted data. Type is decided from the bytes, size is capped (4 MB), and memory stores only a placeholder. PDFs are deferred: they need a PDF library and isolation, which is a separate decision.
 7. **Model routing and fallback (built):** fast model for chat, heavy model for photos, files and `/deep <question>`. If a model fails before its first token, the router retries once and then tries the other model. A circuit breaker pauses a model after repeated failures. Photos never fall back to the text-only model. Fallback to a different provider (LiteLLM) is not built, because no second provider is configured.
 8. **Voice:** Telegram voice notes (built: NVIDIA transcription, macOS speech for replies). The native phone app over Tailscale is still to do.
-9. **Tools (built):** reminders, web fetch, workspace files, notes and calculator, with approval buttons and the taint rule. Still to do: sandboxed code execution, and tools in the web UI.
+9. **Tools (built):** reminders, web search (SearXNG), web fetch, workspace files, notes, calculator and sandboxed Python, with approval buttons and the taint rule. Still to do: tools in the web UI, a stronger container sandbox, running SearXNG as a background service.
 10. **Personality and polish:** lobster persona file, docs, signed releases.
 
 ## Risks and open questions
+
+- **Using Kiro from Ellie is not built, on purpose.** Kiro is an MCP client and an Agent Client Protocol (ACP) agent, not an MCP server, so Ellie cannot call it as a tool. It could be driven through `kiro-cli` headless mode or ACP, but Kiro's billing FAQ says that use "through third-party automation harnesses (such as OpenClaw) that route requests outside of Kiro's native interfaces is not permitted". A personal assistant that sends its own requests through Kiro looks like that case, and the docs do not define the boundary. Confirm with Kiro or AWS support before building it. See `docs/STUDY.md`.
 
 - **Trial terms and rate limits:** the free NIM endpoint is a trial service with unpublished limits. Plan for fallback from day one. ❓ Confirm the terms cover personal, always-on use.
 - **Early-access model:** the Heavy model is labelled early access and may change.

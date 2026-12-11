@@ -62,7 +62,14 @@ class Settings:
     max_text_attachment_chars: int = 20_000
     daily_heavy_limit: int = 50
     tools_enabled: bool = True
+    code_tools_enabled: bool = True
+    code_confirm: str = "always"  # or "when_tainted" to skip the prompt for plain requests
+    sandbox_timeout_s: float = 10.0
+    sandbox_max_output: int = 20_000
+    sandbox_memory_mb: int = 512
     web_tools_enabled: bool = True
+    search_url: str = ""  # address of your SearXNG server, for example http://127.0.0.1:8888
+    search_max_results: int = 5
     max_tool_steps: int = 5
     max_tool_calls: int = 8
     max_tool_result_chars: int = 6000
@@ -90,6 +97,15 @@ class Settings:
             raise ConfigError("base_url must use https://")
         if self.heavy_reasoning_effort not in ("none", "low", "high"):
             raise ConfigError("heavy_reasoning_effort must be none, low or high")
+        if self.search_url:
+            from .tools.search import check_search_url
+
+            try:
+                check_search_url(self.search_url)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from None
+        if self.code_confirm not in ("always", "when_tainted"):
+            raise ConfigError("code_confirm must be always or when_tainted")
         if self.spoken_replies not in ("auto", "always", "never"):
             raise ConfigError("spoken_replies must be auto, always or never")
         if not 1 <= self.port <= 65535:

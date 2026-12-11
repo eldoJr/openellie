@@ -78,6 +78,31 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - Limits not yet explored: parallel tool calls, very long tool chains, models that emit malformed arguments, tool use together with images.
 - Open: web search (needs a provider and key: Brave, Tavily, etc.). Open: sandboxed code execution (container or macOS sandbox). Open: tools in the web UI, which needs an approvals screen. Open: should `web_fetch` need approval for the first fetch of a non-user-supplied URL?
 
+## Using Kiro from Ellie (researched 2026-12-11, from kiro.dev docs)
+
+- Kiro is documented as an **MCP client** and an **ACP agent**. No page describes it as an MCP server, so "Ellie calls Kiro like an MCP tool" is not possible.
+- Programmatic routes exist: `kiro-cli chat --v3 --no-interactive "prompt"` (headless, with `--trust-tools=...` or a `permissions.yaml`), and `kiro-cli acp --agent-engine=v3` (JSON-RPC over stdio). Authentication is `kiro-cli login` or a `KIRO_API_KEY` (paid plans only). Kiro has `web_search` and `web_fetch` built in. `kiro-cli` is **not installed** on this Mac, only the `kiro` IDE launcher.
+- **Blocker:** the billing FAQ (https://kiro.dev/docs/billing/related-questions.md, read directly) says the subscription works with the IDE, CLI, Web, Crew, ACP-compatible IDEs "and automation in software development (ex: reviews during CI/CD)", and that "use through third-party automation harnesses (such as OpenClaw) that route requests outside of Kiro's native interfaces is not permitted". Ellie is a general assistant with its own harness, which matches the example. Not built. Ask Kiro or AWS support first if you want it.
+- What stays possible without Kiro: web search through a normal search API, code execution in our own sandbox (built), and Ellie as a client of ordinary MCP servers (open protocol, no Kiro involved). MCP servers are third-party code that would run with your access, so each one would need to be chosen by you, pinned, and its results treated as untrusted.
+
+## Code sandbox (live checks, 2026-12-11)
+
+- A deny-everything Seatbelt profile needs only a handful of extra rules for Homebrew Python to start: the interpreter, its `Python.app` launcher, the dyld cache path, and read access to `/` itself. Found by reading the kernel's sandbox log (`log show`), because the `(trace ...)` profile feature produced no output on this macOS (27.0.1).
+- Real attacks, all blocked: outbound connect, DNS, listening, reading `/etc/passwd`, `~/.ssh`, `~/.openellie`, the Keychain, other files in the state folder, writing outside scratch, subprocess, `os.fork`, exec of a shell, signalling the parent, symlink to a secret. `os.system` and `ctypes.system` returned status 32512 (command not found) and created nothing.
+- macOS does **not** enforce `RLIMIT_AS`, `RLIMIT_DATA` or `RLIMIT_RSS` (setting them fails). Memory is limited by watching resident size with `proc_pidinfo` every 20 ms and killing the process group. It matched `ps` within 0.6%. A 400 MB, a 3 GB and a slow-growth program were all stopped in about 0.1 s.
+- Start-up cost: self-test 0.06 s, a trivial program 0.04 s.
+- With the real model: it wrote correct code for primes and Fibonacci and for a CSV average, and when asked to read `/etc/passwd` and fetch a URL it reported "permission denied" and no network.
+- Not done: a container or VM backend (Docker daemon was not running), Linux support (Seatbelt is macOS only), allowing the program to read workspace files, third-party packages.
+
+## Web search with SearXNG (live checks, 2026-12-11)
+
+- Open-source options found: **SearXNG** (self-hosted metasearch, AGPL-3.0, JSON API at `/search?format=json`, JSON must be enabled in `settings.yml`) and **Marginalia** (an independent search engine with its own index; its API takes a free shared key `public` that often hits a rate limit). SearXNG was chosen: self-hosted, no key, broad results.
+- SearXNG at commit 810901eb5 declares Python 3.10+ (classifiers stop at 3.13) and installed and ran fine on Homebrew Python 3.15.2 with no Docker. Some optional engines fail to load (wikidata, OpenStreetMap needs a contact URL, torch). That does not affect web results.
+- Query "who invented the lobster trap": 20 results in 1.24 s, mostly from Google CSE. DuckDuckGo answered with a CAPTCHA. A repeat query took 0.41 s.
+- With the real model: it searched, opened the Wikipedia result, and answered with the source (Thorndike, 1808). For "SearXNG license" it searched, opened the LICENSE on GitHub and confirmed AGPL-3.0. 2.7 to 4.6 s end to end. Unprompted, it also tried to save a file, which the approval gate would have caught in Telegram.
+- `scripts/searxng.sh` was tested from scratch into a temporary home: install, start, real query, loopback only.
+- Open: run SearXNG as a `launchd` service so it starts with the Mac. Open: tune engines (drop unreliable ones, add privacy-friendly ones). Open: AGPL obligations if Ellie ever offers SearXNG to other people over a network (personal use on your own Mac is not affected).
+
 ## Topics to study
 
 **Telegram**
