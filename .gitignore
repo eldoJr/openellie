@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Rust
+target/
+
+# Node / Angular
+node_modules/
+dist/
+.angular/
+
+# Local state and secrets (never commit)
+.env
+.env.*
+*.sqlite
+*.sqlite3
+.openellie/
+.DS_Store

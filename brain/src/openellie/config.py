@@ -1,0 +1,81 @@
+"""Settings, loaded from ~/.openellie/config.toml and environment overrides.
+
+Security rule: the service binds to loopback only. Binding anywhere else needs an
+explicit override (OPENELLIE_ALLOW_PUBLIC_BIND=1) and is refused otherwise.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+LOOPBACK_HOSTS = {"localhost"}
+
+
+class ConfigError(Exception):
+    pass
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("OPENELLIE_HOME", Path.home() / ".openellie"))
+
+
+def ensure_state_dir(path: Path | None = None) -> Path:
+    path = path or state_dir()
+    path.mkdir(parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return path
+
+
+def _is_loopback(host: str) -> bool:
+    if host in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str = "127.0.0.1"
+    port: int = 8787
+    base_url: str = DEFAULT_BASE_URL
+    model: str = DEFAULT_MODEL
+    request_timeout_s: float = 60.0
+    max_retries: int = 2
+    max_message_chars: int = 8000
+    allowed_origins: tuple[str, ...] = field(default_factory=tuple)
+
+    def validate(self) -> None:
+        if not _is_loopback(self.host) and os.environ.get("OPENELLIE_ALLOW_PUBLIC_BIND") != "1":
+            raise ConfigError(
+                f"Refusing to bind to {self.host!r}. Only loopback is allowed. "
+                "Set OPENELLIE_ALLOW_PUBLIC_BIND=1 to override (not recommended)."
+            )
+        if not self.base_url.startswith("https://"):
+            raise ConfigError("base_url must use https://")
+        if not 1 <= self.port <= 65535:
+            raise ConfigError("port must be between 1 and 65535")
+
+
+def load_settings(path: Path | None = None) -> Settings:
+    path = path or state_dir() / "config.toml"
+    data: dict = {}
+    if path.exists():
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    known = set(Settings.__dataclass_fields__)
+    unknown = set(data) - known
+    if unknown:
+        raise ConfigError(f"Unknown config keys: {sorted(unknown)}")
+    if "allowed_origins" in data:
+        data["allowed_origins"] = tuple(data["allowed_origins"])
+    settings = Settings(**data)
+    settings.validate()
+    return settings
