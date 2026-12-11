@@ -1,0 +1,15 @@
+<div class="page-head">
+  <h1 id="page-title" tabindex="-1">Status</h1>
+  <button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Refresh</button>
+</div>
+<p class="error" role="alert">{{ error() }}</p>
+@if (health(); as h) {
+  <dl class="facts">
+    <dt>Brain</dt>
+    <dd>{{ h.status }} (version {{ h.version }})</dd>
+    <dt>Model</dt>
+    <dd>{{ h.model_configured ? 'Configured' : 'No NVIDIA key. Run: openellie onboard' }}</dd>
+    <dt>Telegram</dt>
+    <dd>{{ h.telegram_configured ? 'Bot connected' : 'Off. Run: openellie telegram' }}</dd>
+  </dl>
+}

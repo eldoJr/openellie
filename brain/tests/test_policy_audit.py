@@ -115,7 +115,9 @@ async def test_bot_rate_limit_tells_user_once_per_message(tmp_path):
 def test_audit_route_requires_token_and_returns_events(tmp_path):
     audit = AuditLog(None)
     audit.record("hello", n=1)
-    c = TestClient(create_app(Settings(), "t" * 40, None, audit=audit))
+    c = TestClient(
+        base_url="http://127.0.0.1:8787", app=create_app(Settings(), "t" * 40, None, audit=audit)
+    )
     assert c.get("/v1/audit").status_code == 401
     r = c.get("/v1/audit", headers={"Authorization": "Bearer " + "t" * 40})
     assert r.json()["events"][0]["kind"] == "hello"
@@ -124,7 +126,10 @@ def test_audit_route_requires_token_and_returns_events(tmp_path):
 def test_approve_and_remove_are_audited(tmp_path):
     audit = AuditLog(None)
     allow = Allowlist(tmp_path / "a.json")
-    c = TestClient(create_app(Settings(), "t" * 40, None, allowlist=allow, audit=audit))
+    c = TestClient(
+        base_url="http://127.0.0.1:8787",
+        app=create_app(Settings(), "t" * 40, None, allowlist=allow, audit=audit),
+    )
     h = {"Authorization": "Bearer " + "t" * 40}
     c.post("/v1/telegram/allow", json={"user_id": 5}, headers=h)
     c.delete("/v1/telegram/allow/5", headers=h)

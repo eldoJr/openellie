@@ -192,6 +192,15 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest            # tests
 .venv/bin/ruff check .      # lint
 
+# Web UI (Angular)
+cd web
+npm install
+npm test -- --watch=false   # unit tests
+npm run build               # the brain serves web/dist/web/browser at http://127.0.0.1:8787/
+# live development: `npm start` serves on :4200 and proxies the API. Add
+# allowed_origins = ["http://localhost:4200"] to ~/.openellie/config.toml first.
+cd ..
+
 # Terminal app (Rust)
 cd cli
 cargo test
@@ -219,6 +228,7 @@ Layout:
 ```
 brain/   Python FastAPI service (config, secrets, NIM client, Telegram, policy, audit, local API)
          brain/scripts/bench_ttft.py measures time to first token
+web/     Angular web UI (login, chat, status, approvals, audit log)
 cli/     Rust terminal app (onboard, status, chat, telegram, allow, deny, audit, doctor)
 docs/    Study notes and open questions (docs/STUDY.md)
 ```
@@ -320,7 +330,7 @@ Security notes for this stack:
 2. **Telegram (built, needs a live test):** long-polling bot with a terminal-managed allow-list, streamed replies, short in-memory history, a daily request limit and latency logging.
 3. **Policy engine and audit log (built):** approval, size, per-minute and daily limits in one `Policy`; SQLite audit log without message text; `audit` and `doctor` commands. The confirmation flow for side-effect tools comes with the first tools.
 4. **Memory (built):** conversation history and user-saved notes in SQLite (`/remember`, `/notes`, `/forget`, `/reset` in Telegram). Retention: history 30 days, set with `memory_retention_days`. Notes are added only by you, never by the model. Searchable memory (FTS5) and model-suggested notes with confirmation are later.
-5. **Web UI:** authenticated Angular chat, status and audit views on localhost.
+5. **Web UI (built):** Angular app served by the brain on localhost. Sign in by pasting the local API token (kept in tab memory only). Pages: chat with streaming, status, approvals (with a confirmation dialog), audit log. Hardened with CSP, host and origin checks, and no HTML injection of model output.
 6. **Images and documents:** read attachments with the Heavy model, labelled as untrusted data.
 7. **Model routing and fallback:** Fast and Heavy models, retry and fallback on rate limits.
 8. **Voice:** Telegram voice notes with hosted speech, then the native phone app over Tailscale.

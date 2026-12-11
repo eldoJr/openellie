@@ -1,0 +1,31 @@
+<div class="page-head">
+  <h1 id="page-title" tabindex="-1">Audit log</h1>
+  <button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Refresh</button>
+</div>
+<p class="hint">Shows what happened, never what was said. Newest first.</p>
+<p class="error" role="alert">{{ error() }}</p>
+@if (events().length === 0 && !loading() && !error()) {
+  <p class="empty">No events yet.</p>
+} @else {
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Audit events">
+    <table>
+      <caption class="visually-hidden">Recent audit events</caption>
+      <thead>
+        <tr>
+          <th scope="col">Time</th>
+          <th scope="col">Event</th>
+          <th scope="col">Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (e of events(); track e.id) {
+          <tr>
+            <td>{{ when(e.ts) }}</td>
+            <td>{{ e.kind }}</td>
+            <td>{{ details(e.detail) }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+}

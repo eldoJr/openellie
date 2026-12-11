@@ -1,0 +1,14 @@
+<a class="skip-link" href="#main" (click)="skip($event)">Skip to content</a>
+<header class="topbar">
+  <p class="brand"><span aria-hidden="true">🦞</span> openellie</p>
+  <nav aria-label="Main">
+    <ul>
+      <li><a routerLink="/chat" routerLinkActive="active" ariaCurrentWhenActive="page">Chat</a></li>
+      <li><a routerLink="/status" routerLinkActive="active" ariaCurrentWhenActive="page">Status</a></li>
+      <li><a routerLink="/approvals" routerLinkActive="active" ariaCurrentWhenActive="page">Approvals</a></li>
+      <li><a routerLink="/audit" routerLinkActive="active" ariaCurrentWhenActive="page">Audit log</a></li>
+    </ul>
+  </nav>
+  <button type="button" class="secondary" (click)="signOut()">Sign out</button>
+</header>
+<main id="main"><router-outlet /></main>

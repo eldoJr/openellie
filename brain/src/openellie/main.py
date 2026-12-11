@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
 import uvicorn
 
@@ -17,6 +18,12 @@ from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_
 from .telegram import TelegramBot, TelegramClient
 
 log = logging.getLogger("openellie.main")
+
+
+def default_ui_dir() -> Path | None:
+    """Built Angular app, if present: <repo>/web/dist/web/browser."""
+    path = Path(__file__).resolve().parents[3] / "web" / "dist" / "web" / "browser"
+    return path if path.is_dir() else None
 
 
 def build_app():
@@ -67,7 +74,21 @@ def build_app():
         log.warning(
             "Telegram is on but nobody is approved yet. Message the bot, then run: openellie allow <id>"
         )
-    return settings, create_app(settings, token, nim, bot=bot, allowlist=allowlist, audit=audit)
+    ui = default_ui_dir()
+    log.info(
+        "Web UI: %s",
+        f"http://{settings.host}:{settings.port}/" if ui else "not built (cd web && npm run build)",
+    )
+    return settings, create_app(
+        settings,
+        token,
+        nim,
+        bot=bot,
+        allowlist=allowlist,
+        audit=audit,
+        memory=memory,
+        ui_dir=default_ui_dir(),
+    )
 
 
 def run() -> None:

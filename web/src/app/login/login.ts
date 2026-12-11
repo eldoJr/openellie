@@ -1,0 +1,39 @@
+import { Component, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
+import { ApiService } from '../core/api.service';
+
+@Component({
+  selector: 'app-login',
+  templateUrl: './login.html',
+})
+export class Login {
+  private readonly api = inject(ApiService);
+  private readonly router = inject(Router);
+
+  protected readonly revealed = signal(false);
+  protected readonly checking = signal(false);
+  protected readonly error = signal('');
+
+  protected toggleReveal(): void {
+    this.revealed.update((v) => !v);
+  }
+
+  protected async submit(event: Event, field: HTMLInputElement): Promise<void> {
+    event.preventDefault();
+    this.error.set('');
+    this.checking.set(true);
+    const result = await this.api.signIn(field.value);
+    this.checking.set(false);
+    if (result === 'ok') {
+      field.value = '';
+      await this.router.navigateByUrl('/chat');
+    } else {
+      this.error.set(
+        result === 'invalid'
+          ? 'That token was not accepted. Copy it again and retry.'
+          : 'Cannot reach the brain. Is it running on this Mac?',
+      );
+      field.focus();
+    }
+  }
+}

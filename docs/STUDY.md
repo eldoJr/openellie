@@ -34,6 +34,12 @@ Target in the README is under 1.5 s to first token. Short replies finish about 0
 
 The model streams its reasoning first, and that reasoning is hidden from the user. Chat now sends `chat_template_kwargs: {"enable_thinking": false}` by default (config key `thinking = true` turns it back on). Not yet checked: answer quality on hard tasks with thinking off, and whether the Heavy model accepts the same parameter. Plan: keep thinking on for the Heavy model and for multi-step tool work.
 
+## Web UI notes
+
+- A strict CSP caught a real bug: `<base href="/">` needs `base-uri 'self'`, not `'none'`. Angular's production build must keep `inlineCritical: false`, or it emits an inline `onload` handler that the CSP blocks.
+- Not yet done: automated accessibility checks (axe) and a manual screen reader pass (VoiceOver). The chat, approvals and audit views were only checked through unit tests and a login-page screenshot.
+- Option B (one-time sign-in link from the CLI) is still open.
+
 ## Topics to study
 
 **Telegram**

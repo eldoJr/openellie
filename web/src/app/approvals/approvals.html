@@ -1,0 +1,68 @@
+<div class="page-head">
+  <h1 id="page-title" tabindex="-1">Approvals</h1>
+  <button type="button" class="secondary" (click)="refresh()">Refresh</button>
+</div>
+<p class="visually-hidden" role="status">{{ announcement() }}</p>
+<p class="error" role="alert">{{ error() }}</p>
+
+<section aria-labelledby="pending-heading">
+  <h2 id="pending-heading">Waiting for approval</h2>
+  <p class="hint">
+    These Telegram accounts messaged your bot and got no reply. Approve only accounts you recognise.
+    Names and usernames are chosen by the sender and can be misleading, so check the number.
+  </p>
+  @if (pending().length === 0) {
+    <p class="empty">Nobody is waiting.</p>
+  } @else {
+    <ul class="cards">
+      @for (u of pending(); track u.user_id) {
+        <li>
+          <span>
+            <strong>{{ u.first_name || 'No name' }}</strong>
+            @if (u.username) { <span> (&#64;{{ u.username }})</span> }
+            <br /><span class="hint">Telegram ID {{ u.user_id }}</span>
+          </span>
+          <button type="button" (click)="askToApprove(u, $event)">
+            Approve<span class="visually-hidden"> {{ u.first_name || u.user_id }}</span>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+</section>
+
+<section aria-labelledby="allowed-heading">
+  <h2 id="allowed-heading">Approved</h2>
+  @if (allowed().length === 0) {
+    <p class="empty">No approved users.</p>
+  } @else {
+    <ul class="cards">
+      @for (id of allowed(); track id) {
+        <li>
+          <span>Telegram ID {{ id }}</span>
+          <button type="button" class="secondary" (click)="remove(id)">
+            Remove<span class="visually-hidden"> user {{ id }}</span>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+</section>
+
+<dialog #confirm aria-labelledby="confirm-title" (close)="onDialogClose()">
+  <form method="dialog">
+    <h2 id="confirm-title">Approve this account?</h2>
+    @if (candidate(); as c) {
+      <p>
+        <strong>{{ c.first_name || 'No name' }}</strong>
+        @if (c.username) { <span> (&#64;{{ c.username }})</span> }
+        <br />Telegram ID {{ c.user_id }}
+      </p>
+    }
+    <p>They will be able to chat with your assistant and use your NVIDIA quota.</p>
+    <div class="row">
+      <button type="submit" value="cancel" class="secondary">Cancel</button>
+      <button type="submit" value="approve">Approve</button>
+    </div>
+  </form>
+</dialog>

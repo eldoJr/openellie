@@ -30,7 +30,7 @@ def make_client(handler=None, with_nim=True) -> TestClient:
                 )
             ),
         )
-    return TestClient(create_app(Settings(), TOKEN, nim))
+    return TestClient(base_url="http://127.0.0.1:8787", app=create_app(Settings(), TOKEN, nim))
 
 
 def auth(token=TOKEN):
@@ -107,7 +107,9 @@ def test_telegram_admin_routes_need_token(tmp_path):
     from openellie.allowlist import Allowlist
 
     allow = Allowlist(tmp_path / "a.json")
-    c = TestClient(create_app(Settings(), TOKEN, None, allowlist=allow))
+    c = TestClient(
+        base_url="http://127.0.0.1:8787", app=create_app(Settings(), TOKEN, None, allowlist=allow)
+    )
     assert c.get("/v1/telegram/pending").status_code == 401
     assert c.post("/v1/telegram/allow", json={"user_id": 5}).status_code == 401
     assert c.delete("/v1/telegram/allow/5").status_code == 401
@@ -118,7 +120,9 @@ def test_telegram_allow_flow(tmp_path):
 
     allow = Allowlist(tmp_path / "a.json")
     allow.note_pending(7, "Sam", "sam")
-    c = TestClient(create_app(Settings(), TOKEN, None, allowlist=allow))
+    c = TestClient(
+        base_url="http://127.0.0.1:8787", app=create_app(Settings(), TOKEN, None, allowlist=allow)
+    )
     assert c.get("/v1/telegram/pending", headers=auth()).json()["pending"][0]["user_id"] == 7
     assert c.post("/v1/telegram/allow", json={"user_id": 7}, headers=auth()).status_code == 200
     assert c.get("/v1/telegram/allowed", headers=auth()).json() == {"allowed": [7]}

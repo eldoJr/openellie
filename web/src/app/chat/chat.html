@@ -1,0 +1,46 @@
+<div class="chat">
+  <div class="page-head">
+    <h1 id="page-title" tabindex="-1">Chat</h1>
+    <button type="button" class="secondary" (click)="newConversation()" [disabled]="streaming() || messages().length === 0">
+      New conversation
+    </button>
+  </div>
+
+  <div #log class="log" tabindex="0" role="region" aria-label="Conversation">
+    @if (messages().length === 0) {
+      <p class="empty">Say hello to Ellie. 🦞</p>
+    } @else {
+      <ol class="messages">
+        @for (m of messages(); track $index) {
+          <li [class]="m.role">
+            <strong class="who">{{ m.role === 'user' ? 'You' : 'Ellie' }}<span class="visually-hidden"> said:</span></strong>
+            <!-- Text is bound with interpolation, so model output is always escaped. -->
+            <p class="text">{{ m.content }}</p>
+          </li>
+        }
+      </ol>
+    }
+  </div>
+
+  <p class="visually-hidden" role="status">{{ announcement() }}</p>
+  <p class="error" role="alert">{{ error() }}</p>
+
+  <form #form class="composer" (submit)="send($event)">
+    <label for="message">Message</label>
+    <textarea
+      id="message"
+      name="message"
+      rows="2"
+      autocomplete="off"
+      placeholder="Ask anything. Shift+Enter adds a line."
+      [value]="draft()"
+      (input)="onInput($event)"
+      (keydown)="onKeydown($event, form)"
+    ></textarea>
+    @if (streaming()) {
+      <button type="button" class="secondary" (click)="stop()">Stop</button>
+    } @else {
+      <button type="submit" [disabled]="draft().trim() === ''">Send</button>
+    }
+  </form>
+</div>

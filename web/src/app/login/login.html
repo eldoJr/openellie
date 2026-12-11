@@ -1,0 +1,35 @@
+<main class="login" id="main">
+  <h1 id="page-title" tabindex="-1"><span aria-hidden="true">🦞</span> openellie</h1>
+  <p>Sign in with the local API token. It stays in this tab's memory only, so reloading the page signs you out.</p>
+
+  <form (submit)="submit($event, token)" novalidate>
+    <label for="token">Local API token</label>
+    <p id="token-hint" class="hint">
+      Copy it without showing it: <code>pbcopy &lt; ~/.openellie/api_token</code>
+    </p>
+    <div class="row">
+      <input
+        #token
+        id="token"
+        name="token"
+        [type]="revealed() ? 'text' : 'password'"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        required
+        aria-describedby="token-hint token-error"
+        [attr.aria-invalid]="error() ? 'true' : null"
+      />
+      <button
+        type="button"
+        class="secondary"
+        [attr.aria-pressed]="revealed()"
+        (click)="toggleReveal()"
+      >
+        Show token
+      </button>
+    </div>
+    <p id="token-error" class="error" role="alert">{{ error() }}</p>
+    <button type="submit" [disabled]="checking()">{{ checking() ? 'Checking…' : 'Sign in' }}</button>
+  </form>
+</main>

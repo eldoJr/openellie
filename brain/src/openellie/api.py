@@ -9,21 +9,49 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
 from .allowlist import Allowlist
 from .audit import AuditLog
 from .config import Settings
+from .memory import Memory
 from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
 from .telegram import TelegramBot
 
 log = logging.getLogger("openellie.api")
+
+
+# Chat history for the web UI lives under one reserved chat id. Telegram chat ids are
+# positive for private chats, so -1 cannot collide with them.
+WEB_CHAT_ID = -1
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; "
+    "frame-ancestors 'none'; object-src 'none'"
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+def _hostname(host_header: str) -> str:
+    if host_header.startswith("["):  # IPv6 literal, e.g. [::1]:8787
+        return host_header.split("]")[0] + "]"
+    return host_header.split(":")[0]
 
 
 class ChatRequest(BaseModel):
@@ -42,6 +70,8 @@ def create_app(
     bot: TelegramBot | None = None,
     allowlist: Allowlist | None = None,
     audit: AuditLog | None = None,
+    memory: Memory | None = None,
+    ui_dir: Path | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -65,15 +95,27 @@ def create_app(
         openapi_url=None,
     )
     bearer = HTTPBearer(auto_error=False)
-    allowed_origins = set(settings.allowed_origins)
+    # The UI is served from this same origin, so its own address is always allowed.
+    allowed_origins = set(settings.allowed_origins) | {
+        f"http://127.0.0.1:{settings.port}",
+        f"http://localhost:{settings.port}",
+    }
 
     @app.middleware("http")
-    async def origin_check(request: Request, call_next):
-        # Block browsers on other sites from calling us. Non-browser clients send no Origin.
+    async def guard(request: Request, call_next):
+        # Host check: stops DNS-rebinding, where a hostile site resolves its name to 127.0.0.1.
+        if _hostname(request.headers.get("host", "")) not in ALLOWED_HOSTS:
+            return JSONResponse({"detail": "invalid host"}, status_code=400)
+        # Origin check: blocks browsers on other sites. Non-browser clients send no Origin.
         origin = request.headers.get("origin")
         if origin is not None and origin not in allowed_origins:
             return JSONResponse({"detail": "origin not allowed"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers[name] = value
+        if request.url.path.startswith(("/v1/", "/health")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     def require_token(
         creds: HTTPAuthorizationCredentials | None = Depends(bearer),
@@ -91,6 +133,10 @@ def create_app(
             "telegram_configured": bot is not None,
         }
 
+    @app.get("/v1/ping", dependencies=[Depends(require_token)])
+    async def ping() -> dict:
+        return {"ok": True}
+
     @app.post("/v1/chat", dependencies=[Depends(require_token)])
     async def chat(body: ChatRequest) -> StreamingResponse:
         if nim is None:
@@ -98,17 +144,38 @@ def create_app(
         if len(body.message) > settings.max_message_chars:
             raise HTTPException(413, "message too long")
 
-        messages = [Message("system", SYSTEM_PROMPT), Message("user", body.message)]
+        history = memory.history(WEB_CHAT_ID, settings.history_messages, 12_000) if memory else []
+        messages = [Message("system", SYSTEM_PROMPT), *history, Message("user", body.message)]
 
         async def events() -> AsyncIterator[str]:
+            reply: list[str] = []
             try:
                 async for delta in nim.stream_chat(messages):
+                    reply.append(delta)
                     yield f"data: {json.dumps({'delta': delta})}\n\n"
-                yield "data: [DONE]\n\n"
             except NimError as exc:
                 yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+                return
+            answer = "".join(reply)
+            if memory:
+                memory.add_exchange(WEB_CHAT_ID, body.message, answer)
+            if audit:
+                audit.record("web_reply", chars_in=len(body.message), chars_out=len(answer))
+            yield "data: [DONE]\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream")
+
+    @app.get("/v1/chat/history", dependencies=[Depends(require_token)])
+    async def chat_history() -> dict:
+        msgs = memory.history(WEB_CHAT_ID, 100, 100_000) if memory else []
+        return {"messages": [{"role": m.role, "content": m.content} for m in msgs]}
+
+    @app.delete("/v1/chat/history", dependencies=[Depends(require_token)])
+    async def chat_history_clear() -> dict:
+        removed = memory.clear_history(WEB_CHAT_ID) if memory else 0
+        if audit:
+            audit.record("web_history_reset", removed=removed)
+        return {"removed": removed}
 
     def need_allowlist() -> Allowlist:
         if allowlist is None:
@@ -144,5 +211,9 @@ def create_app(
         if audit is None:
             raise HTTPException(503, "audit log unavailable")
         return {"events": audit.recent(limit)}
+
+    if ui_dir is not None and ui_dir.is_dir():
+        # Mounted last so every API route above wins. Hash routing means no SPA fallback is needed.
+        app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")
 
     return app
