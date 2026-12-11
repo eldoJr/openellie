@@ -1,14 +1,60 @@
-<a class="skip-link" href="#main" (click)="skip($event)">Skip to content</a>
-<header class="topbar">
-  <p class="brand"><span aria-hidden="true">🦞</span> openellie</p>
-  <nav aria-label="Main">
-    <ul>
-      <li><a routerLink="/chat" routerLinkActive="active" ariaCurrentWhenActive="page">Chat</a></li>
-      <li><a routerLink="/status" routerLinkActive="active" ariaCurrentWhenActive="page">Status</a></li>
-      <li><a routerLink="/approvals" routerLinkActive="active" ariaCurrentWhenActive="page">Approvals</a></li>
-      <li><a routerLink="/audit" routerLinkActive="active" ariaCurrentWhenActive="page">Audit log</a></li>
+<a
+  class="bg-primary text-primary-foreground fixed start-2 -top-16 z-50 rounded-md px-3 py-2 text-sm font-medium focus:top-2"
+  href="#main"
+  (click)="skip($event)"
+  >Skip to content</a
+>
+
+<!-- Wide screens: a quiet sidebar. Narrow screens: a compact top bar. -->
+<aside
+  class="bg-sidebar text-sidebar-foreground border-sidebar-border flex shrink-0 items-center gap-1 border-b px-2 py-1.5 md:w-56 md:flex-col md:items-stretch md:gap-0 md:border-e md:border-b-0 md:px-2 md:py-2"
+>
+  <div class="flex items-center gap-2 px-1.5 md:h-10 md:px-2">
+    <app-brand-mark [size]="22" />
+    <p class="text-sm font-semibold tracking-tight">Ellie</p>
+  </div>
+
+  <nav aria-label="Main" class="min-w-0 flex-1 md:mt-3">
+    <ul class="flex gap-0.5 overflow-x-auto md:flex-col">
+      @for (item of nav; track item.path) {
+        <li>
+          <a
+            [routerLink]="item.path"
+            routerLinkActive="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+            ariaCurrentWhenActive="page"
+            class="text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground flex h-8 items-center gap-2 rounded-md px-2 text-[13px] whitespace-nowrap transition-colors"
+          >
+            <ng-icon [name]="item.icon" class="shrink-0 text-[15px]" aria-hidden="true" />
+            <span class="max-md:sr-only">{{ item.label }}</span>
+            @if (item.path === '/approvals' && approvals.count() > 0) {
+              <span
+                class="enter-scale bg-brand ms-auto inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white tabular-nums"
+                data-testid="approvals-count"
+              >
+                {{ approvals.count() }}<span class="sr-only"> waiting</span>
+              </span>
+            }
+          </a>
+        </li>
+      }
     </ul>
   </nav>
-  <button type="button" class="secondary" (click)="signOut()">Sign out</button>
-</header>
-<main id="main"><router-outlet /></main>
+
+  <div class="md:border-sidebar-border md:mt-auto md:border-t md:pt-2">
+    <button
+      hlmBtn
+      variant="ghost"
+      size="sm"
+      type="button"
+      class="text-sidebar-foreground/75 w-full justify-start gap-2 px-2 text-[13px] font-normal"
+      (click)="signOut()"
+    >
+      <ng-icon name="lucideLogOut" class="text-[15px]" aria-hidden="true" />
+      <span class="max-md:sr-only">Sign out</span>
+    </button>
+  </div>
+</aside>
+
+<main id="main" class="bg-background flex min-h-0 min-w-0 flex-1 flex-col">
+  <router-outlet />
+</main>

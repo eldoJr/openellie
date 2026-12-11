@@ -1,31 +1,75 @@
-<div class="page-head">
-  <h1 id="page-title" tabindex="-1">Audit log</h1>
-  <button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Refresh</button>
-</div>
-<p class="hint">Shows what happened, never what was said. Newest first.</p>
-<p class="error" role="alert">{{ error() }}</p>
-@if (events().length === 0 && !loading() && !error()) {
-  <p class="empty">No events yet.</p>
-} @else {
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Audit events">
-    <table>
-      <caption class="visually-hidden">Recent audit events</caption>
-      <thead>
-        <tr>
-          <th scope="col">Time</th>
-          <th scope="col">Event</th>
-          <th scope="col">Details</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (e of events(); track e.id) {
-          <tr>
-            <td>{{ when(e.ts) }}</td>
-            <td>{{ e.kind }}</td>
-            <td>{{ details(e.detail) }}</td>
-          </tr>
+<app-page-header title="Activity" subtitle="What happened, never what was said">
+  <button hlmBtn variant="ghost" size="sm" type="button" (click)="refresh()" [disabled]="loading()">
+    <ng-icon name="lucideRefreshCw" aria-hidden="true" [class.animate-spin]="loading()" />
+    Refresh
+  </button>
+</app-page-header>
+
+<div class="flex-1 overflow-y-auto">
+  <div class="mx-auto w-full max-w-4xl px-4 py-6">
+    @if (error()) {
+      <p
+        role="alert"
+        class="error border-destructive/30 bg-destructive/5 text-destructive mb-4 rounded-lg border px-3 py-2 text-[13px]"
+      >
+        {{ error() }}
+      </p>
+    }
+
+    @if (loading() && events().length === 0) {
+      <div class="space-y-2" aria-hidden="true">
+        @for (i of [1, 2, 3, 4, 5, 6]; track i) {
+          <hlm-skeleton class="h-9 w-full rounded-md" />
         }
-      </tbody>
-    </table>
+      </div>
+    } @else if (events().length === 0 && !error()) {
+      <p
+        class="text-muted-foreground rounded-xl border border-dashed px-4 py-10 text-center text-[13px]"
+      >
+        No events yet.
+      </p>
+    } @else {
+      <div
+        hlmTableContainer
+        class="enter rounded-xl border"
+        tabindex="0"
+        role="region"
+        aria-label="Activity events"
+      >
+        <table hlmTable class="text-[13px]">
+          <caption class="sr-only">
+            Recent activity, newest first
+          </caption>
+          <thead hlmTHead>
+            <tr hlmTr>
+              <th hlmTh scope="col" class="w-40 text-xs">Time</th>
+              <th hlmTh scope="col" class="w-44 text-xs">Event</th>
+              <th hlmTh scope="col" class="text-xs">Details</th>
+            </tr>
+          </thead>
+          <tbody hlmTBody>
+            @for (e of events(); track e.id) {
+              <tr hlmTr>
+                <td hlmTd class="text-muted-foreground tabular-nums whitespace-nowrap">
+                  <time [attr.datetime]="iso(e.ts)" [title]="full(e.ts)">{{ when(e.ts) }}</time>
+                </td>
+                <td hlmTd>
+                  <span class="inline-flex items-center gap-1.5">
+                    <span class="size-1.5 rounded-full" [class]="dot(e)" aria-hidden="true"></span>
+                    <span class="font-mono text-xs">{{ e.kind }}</span>
+                  </span>
+                </td>
+                <td
+                  hlmTd
+                  class="text-muted-foreground font-mono text-xs whitespace-normal break-all"
+                >
+                  {{ details(e.detail) }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
   </div>
-}
+</div>

@@ -21,3 +21,4 @@ dist/
 *.sqlite3
 .openellie/
 .DS_Store
+.nx/

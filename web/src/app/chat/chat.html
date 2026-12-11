@@ -1,46 +1,192 @@
-<div class="chat">
-  <div class="page-head">
-    <h1 id="page-title" tabindex="-1">Chat</h1>
-    <button type="button" class="secondary" (click)="newConversation()" [disabled]="streaming() || messages().length === 0">
-      New conversation
-    </button>
-  </div>
+<app-page-header title="Chat" [subtitle]="subtitle()">
+  <button
+    hlmBtn
+    variant="ghost"
+    size="sm"
+    type="button"
+    (click)="store.newConversation()"
+    [disabled]="store.streaming() || store.items().length === 0"
+  >
+    <ng-icon name="lucidePlus" aria-hidden="true" />
+    New chat
+  </button>
+</app-page-header>
 
-  <div #log class="log" tabindex="0" role="region" aria-label="Conversation">
-    @if (messages().length === 0) {
-      <p class="empty">Say hello to Ellie. 🦞</p>
-    } @else {
-      <ol class="messages">
-        @for (m of messages(); track $index) {
-          <li [class]="m.role">
-            <strong class="who">{{ m.role === 'user' ? 'You' : 'Ellie' }}<span class="visually-hidden"> said:</span></strong>
-            <!-- Text is bound with interpolation, so model output is always escaped. -->
-            <p class="text">{{ m.content }}</p>
+<div class="relative flex min-h-0 flex-1 flex-col">
+  @if (store.items().length === 0) {
+    <div class="enter flex flex-1 flex-col items-center justify-center px-4 pb-10">
+      <app-brand-mark [size]="36" />
+      <p class="mt-4 text-lg font-medium tracking-tight">How can I help?</p>
+      <p class="text-muted-foreground mt-1 max-w-sm text-center text-[13px]">
+        Ask anything. Ellie can search the web, work with files in her workspace and run small
+        programs. She asks you before she writes, saves or runs anything.
+      </p>
+      <ul class="mt-6 grid w-full max-w-lg gap-2 sm:grid-cols-2" aria-label="Suggestions">
+        @for (s of suggestions; track s) {
+          <li>
+            <button
+              type="button"
+              class="hover:bg-muted text-muted-foreground hover:text-foreground w-full rounded-lg border px-3 py-2 text-start text-[13px] transition-colors"
+              (click)="useSuggestion(s, box)"
+            >
+              {{ s }}
+            </button>
           </li>
         }
-      </ol>
+      </ul>
+    </div>
+  } @else {
+    <div hlmMessageScrollerProvider [autoScroll]="true">
+      <div hlmMessageScroller class="min-h-0 flex-1">
+        <div hlmMessageScrollerViewport aria-label="Conversation">
+          <div
+            hlmMessageScrollerContent
+            class="messages mx-auto w-full max-w-3xl px-4 py-6"
+            [attr.aria-busy]="store.streaming()"
+          >
+            @for (item of store.items(); track item.id) {
+              <div
+                hlmMessageScrollerItem
+                [messageId]="item.id"
+                [scrollAnchor]="item.role === 'user'"
+              >
+                @if (item.role === 'user') {
+                  <div hlmMessage align="end" class="enter" data-role="user">
+                    <div hlmMessageContent>
+                      <div hlmBubble variant="muted" align="end">
+                        <div
+                          hlmBubbleContent
+                          class="text rounded-2xl px-3.5 py-2 whitespace-pre-wrap break-words"
+                        >
+                          <span class="sr-only">You said: </span>{{ textOf(item) }}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                } @else {
+                  <div hlmMessage data-role="assistant">
+                    <div hlmMessageAvatar class="mt-0.5 self-start bg-transparent">
+                      <app-brand-mark [size]="22" />
+                    </div>
+                    <div hlmMessageContent class="min-w-0 flex-1 gap-3">
+                      <span class="sr-only">Ellie said:</span>
+                      @if (item.parts.length === 0 && item.streaming) {
+                        <div hlmTrace>
+                          <div hlmTraceLine status="running">
+                            <span hlmTraceTitle>Thinking</span>
+                          </div>
+                        </div>
+                      }
+                      @for (part of item.parts; track $index; let last = $last) {
+                        @switch (part.kind) {
+                          @case ('text') {
+                            <app-rich-text
+                              class="text"
+                              [streaming]="last && !!item.streaming"
+                              [text]="part.text"
+                            />
+                          }
+                          @case ('tool') {
+                            <div hlmTrace class="enter">
+                              <div
+                                hlmTraceLine
+                                [status]="traceStatus(part.phase)"
+                                data-testid="tool"
+                              >
+                                <span hlmTraceIcon>
+                                  @if (part.phase === 'start') {
+                                    <hlm-spinner class="size-3.5" aria-hidden="true" />
+                                  } @else {
+                                    <ng-icon [name]="toolIcon(part.name)" />
+                                  }
+                                </span>
+                                <span hlmTraceTitle>{{ toolLabel(part.name, part.phase) }}</span>
+                              </div>
+                            </div>
+                          }
+                          @case ('approval') {
+                            <app-approval-card
+                              class="max-w-xl"
+                              [approval]="part.approval"
+                              [outcome]="part.outcome"
+                            />
+                          }
+                        }
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        </div>
+        <button hlmMessageScrollerButton></button>
+      </div>
+    </div>
+  }
+
+  <div class="mx-auto w-full max-w-3xl px-4 pb-3">
+    <p class="sr-only" role="status">{{ store.announcement() }}</p>
+    @if (store.error()) {
+      <div
+        role="alert"
+        class="error enter border-destructive/30 bg-destructive/5 text-destructive mb-2 flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px]"
+      >
+        <ng-icon name="lucideTriangleAlert" class="shrink-0" aria-hidden="true" />
+        {{ store.error() }}
+      </div>
     }
+    <form
+      #form
+      class="bg-card focus-within:border-ring/60 focus-within:ring-ring/20 rounded-2xl border shadow-xs transition-[border-color,box-shadow] focus-within:ring-3"
+      (submit)="send($event)"
+    >
+      <label for="message" class="sr-only">Message</label>
+      <textarea
+        #box
+        id="message"
+        name="message"
+        rows="1"
+        autocomplete="off"
+        placeholder="Message Ellie"
+        class="composer-input placeholder:text-muted-foreground block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm leading-relaxed outline-none"
+        [value]="draft()"
+        (input)="onInput($event)"
+        (keydown)="onKeydown($event, form)"
+      ></textarea>
+      <div class="flex items-center gap-2 px-2 pb-2">
+        <p class="text-muted-foreground ms-1.5 hidden items-center gap-1 text-[11px] sm:flex">
+          <kbd hlmKbd>Enter</kbd> to send, <kbd hlmKbd>Shift</kbd><kbd hlmKbd>Enter</kbd> for a new
+          line
+        </p>
+        @if (store.streaming()) {
+          <button
+            hlmBtn
+            size="icon-sm"
+            variant="secondary"
+            type="button"
+            class="ms-auto rounded-full"
+            (click)="store.stop()"
+          >
+            <ng-icon name="lucideSquare" class="text-[12px]" aria-hidden="true" />
+            <span class="sr-only">Stop</span>
+          </button>
+        } @else {
+          <button
+            hlmBtn
+            size="icon-sm"
+            type="submit"
+            class="ms-auto rounded-full"
+            [disabled]="draft().trim() === ''"
+          >
+            <ng-icon name="lucideArrowUp" aria-hidden="true" />
+            <span class="sr-only">Send</span>
+          </button>
+        }
+      </div>
+    </form>
+    <p class="text-muted-foreground mt-2 text-center text-[11px]">
+      Replies come from NVIDIA-hosted models and can be wrong.
+    </p>
   </div>
-
-  <p class="visually-hidden" role="status">{{ announcement() }}</p>
-  <p class="error" role="alert">{{ error() }}</p>
-
-  <form #form class="composer" (submit)="send($event)">
-    <label for="message">Message</label>
-    <textarea
-      id="message"
-      name="message"
-      rows="2"
-      autocomplete="off"
-      placeholder="Ask anything. Shift+Enter adds a line."
-      [value]="draft()"
-      (input)="onInput($event)"
-      (keydown)="onKeydown($event, form)"
-    ></textarea>
-    @if (streaming()) {
-      <button type="button" class="secondary" (click)="stop()">Stop</button>
-    } @else {
-      <button type="submit" [disabled]="draft().trim() === ''">Send</button>
-    }
-  </form>
 </div>

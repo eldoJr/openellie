@@ -1,68 +1,149 @@
-<div class="page-head">
-  <h1 id="page-title" tabindex="-1">Approvals</h1>
-  <button type="button" class="secondary" (click)="refresh()">Refresh</button>
-</div>
-<p class="visually-hidden" role="status">{{ announcement() }}</p>
-<p class="error" role="alert">{{ error() }}</p>
+<app-page-header title="Approvals" subtitle="Nothing risky happens without your OK">
+  <button hlmBtn variant="ghost" size="sm" type="button" (click)="refresh()" [disabled]="loading()">
+    <ng-icon name="lucideRefreshCw" aria-hidden="true" [class.animate-spin]="loading()" />
+    Refresh
+  </button>
+</app-page-header>
 
-<section aria-labelledby="pending-heading">
-  <h2 id="pending-heading">Waiting for approval</h2>
-  <p class="hint">
-    These Telegram accounts messaged your bot and got no reply. Approve only accounts you recognise.
-    Names and usernames are chosen by the sender and can be misleading, so check the number.
-  </p>
-  @if (pending().length === 0) {
-    <p class="empty">Nobody is waiting.</p>
-  } @else {
-    <ul class="cards">
-      @for (u of pending(); track u.user_id) {
-        <li>
-          <span>
-            <strong>{{ u.first_name || 'No name' }}</strong>
-            @if (u.username) { <span> (&#64;{{ u.username }})</span> }
-            <br /><span class="hint">Telegram ID {{ u.user_id }}</span>
-          </span>
-          <button type="button" (click)="askToApprove(u, $event)">
-            Approve<span class="visually-hidden"> {{ u.first_name || u.user_id }}</span>
-          </button>
-        </li>
-      }
-    </ul>
-  }
-</section>
-
-<section aria-labelledby="allowed-heading">
-  <h2 id="allowed-heading">Approved</h2>
-  @if (allowed().length === 0) {
-    <p class="empty">No approved users.</p>
-  } @else {
-    <ul class="cards">
-      @for (id of allowed(); track id) {
-        <li>
-          <span>Telegram ID {{ id }}</span>
-          <button type="button" class="secondary" (click)="remove(id)">
-            Remove<span class="visually-hidden"> user {{ id }}</span>
-          </button>
-        </li>
-      }
-    </ul>
-  }
-</section>
-
-<dialog #confirm aria-labelledby="confirm-title" (close)="onDialogClose()">
-  <form method="dialog">
-    <h2 id="confirm-title">Approve this account?</h2>
-    @if (candidate(); as c) {
-      <p>
-        <strong>{{ c.first_name || 'No name' }}</strong>
-        @if (c.username) { <span> (&#64;{{ c.username }})</span> }
-        <br />Telegram ID {{ c.user_id }}
+<div class="flex-1 overflow-y-auto">
+  <div class="mx-auto w-full max-w-3xl space-y-10 px-4 py-6">
+    <p class="sr-only" role="status">{{ announcement() }}</p>
+    @if (error()) {
+      <p
+        role="alert"
+        class="error border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-[13px]"
+      >
+        {{ error() }}
       </p>
     }
-    <p>They will be able to chat with your assistant and use your NVIDIA quota.</p>
-    <div class="row">
-      <button type="submit" value="cancel" class="secondary">Cancel</button>
-      <button type="submit" value="approve">Approve</button>
+
+    <section aria-labelledby="actions-heading" class="space-y-3">
+      <div>
+        <h2 id="actions-heading" class="text-sm font-medium">Actions waiting</h2>
+        <p class="text-muted-foreground mt-0.5 text-[13px]">
+          Things Ellie wants to do from the web chat. Unanswered requests expire after two minutes.
+        </p>
+      </div>
+      @if (store.pending().length === 0) {
+        <div
+          class="enter text-muted-foreground flex flex-col items-center rounded-xl border border-dashed px-4 py-10 text-center"
+          data-testid="no-actions"
+        >
+          <span class="bg-muted mb-3 flex size-9 items-center justify-center rounded-lg">
+            <ng-icon name="lucideShieldCheck" class="text-[18px]" aria-hidden="true" />
+          </span>
+          <p class="text-foreground text-[13px] font-medium">Nothing is waiting</p>
+          <p class="mt-1 max-w-xs text-xs">
+            When Ellie needs your OK, the request appears here and in the chat.
+          </p>
+        </div>
+      } @else {
+        <ul class="space-y-3">
+          @for (a of store.pending(); track a.id) {
+            <li><app-approval-card [approval]="a" /></li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section aria-labelledby="telegram-heading" class="space-y-3">
+      <div>
+        <h2 id="telegram-heading" class="text-sm font-medium">Telegram access</h2>
+        <p class="text-muted-foreground mt-0.5 text-[13px]">
+          Accounts that messaged your bot. Names are chosen by the sender and can mislead, so check
+          the ID.
+        </p>
+      </div>
+
+      <div class="divide-y overflow-hidden rounded-xl border">
+        <p class="bg-muted/40 text-muted-foreground px-3 py-2 text-xs font-medium">Waiting</p>
+        @if (pending().length === 0) {
+          <p class="text-muted-foreground px-3 py-3 text-[13px]">Nobody is waiting.</p>
+        }
+        @for (u of pending(); track u.user_id) {
+          <div class="enter flex items-center gap-3 px-3 py-2.5" data-testid="pending-user">
+            <span
+              class="bg-muted text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-medium"
+            >
+              {{ initial(u.first_name) }}
+            </span>
+            <div class="min-w-0">
+              <p class="truncate text-[13px] font-medium">
+                {{ u.first_name || 'No name' }}
+                @if (u.username) {
+                  <span class="text-muted-foreground font-normal">&#64;{{ u.username }}</span>
+                }
+              </p>
+              <p class="text-muted-foreground font-mono text-xs">ID {{ u.user_id }}</p>
+            </div>
+            <button
+              hlmBtn
+              size="sm"
+              type="button"
+              class="ms-auto"
+              (click)="askToApprove(u, $event)"
+            >
+              Approve<span class="sr-only"> {{ u.first_name || u.user_id }}</span>
+            </button>
+          </div>
+        }
+
+        <p class="bg-muted/40 text-muted-foreground px-3 py-2 text-xs font-medium">Approved</p>
+        @if (allowed().length === 0) {
+          <p class="text-muted-foreground px-3 py-3 text-[13px]">No approved users.</p>
+        }
+        @for (id of allowed(); track id) {
+          <div class="flex items-center gap-3 px-3 py-2.5" data-testid="allowed-user">
+            <span
+              class="bg-success/10 text-success flex size-7 shrink-0 items-center justify-center rounded-full"
+            >
+              <ng-icon name="lucideUserCheck" class="text-[14px]" aria-hidden="true" />
+            </span>
+            <p class="font-mono text-[13px]">ID {{ id }}</p>
+            <button
+              hlmBtn
+              variant="ghost"
+              size="sm"
+              type="button"
+              class="text-muted-foreground ms-auto"
+              (click)="remove(id)"
+            >
+              Remove<span class="sr-only"> user {{ id }}</span>
+            </button>
+          </div>
+        }
+      </div>
+    </section>
+  </div>
+</div>
+
+<dialog
+  #confirm
+  class="app-dialog bg-popover text-popover-foreground m-auto w-[min(26rem,calc(100vw-2rem))] rounded-xl border p-0 shadow-lg"
+  aria-labelledby="confirm-title"
+  (close)="onDialogClose()"
+>
+  <form method="dialog" class="space-y-4 p-5">
+    <div class="space-y-1.5">
+      <h2 id="confirm-title" class="text-[15px] font-semibold">Approve this Telegram account?</h2>
+      <p class="text-muted-foreground text-[13px]">
+        They will be able to chat with your assistant and use your NVIDIA quota.
+      </p>
+    </div>
+    @if (candidate(); as c) {
+      <div class="bg-muted/50 rounded-lg border px-3 py-2.5">
+        <p class="text-[13px] font-medium">
+          {{ c.first_name || 'No name' }}
+          @if (c.username) {
+            <span class="text-muted-foreground font-normal">&#64;{{ c.username }}</span>
+          }
+        </p>
+        <p class="text-muted-foreground font-mono text-xs">Telegram ID {{ c.user_id }}</p>
+      </div>
+    }
+    <div class="flex justify-end gap-2">
+      <button hlmBtn variant="outline" size="sm" type="submit" value="cancel">Cancel</button>
+      <button hlmBtn size="sm" type="submit" value="approve">Approve</button>
     </div>
   </form>
 </dialog>

@@ -59,7 +59,8 @@ describe('ApiService', () => {
   it('never stores the token in the browser', async () => {
     fetchMock.mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
     await api.signIn('secret-token-value');
-    const dump = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + document.cookie;
+    const dump =
+      JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + document.cookie;
     expect(dump).not.toContain('secret-token-value');
   });
 
@@ -83,8 +84,10 @@ describe('ApiService', () => {
       streamOf('data: {"delta":"Hel', 'lo"}\n\ndata: {"delta":" there"}\n\n', 'data: [DONE]\n\n'),
     );
     const parts: string[] = [];
-    for await (const d of api.chat('hi')) {
-      parts.push(d);
+    for await (const e of api.chat('hi')) {
+      if (e.type === 'delta') {
+        parts.push(e.text);
+      }
     }
     expect(parts.join('')).toBe('Hello there');
     const [, init] = fetchMock.mock.calls[1];
@@ -103,5 +106,52 @@ describe('ApiService', () => {
         }
       })(),
     ).rejects.toThrow('NVIDIA is busy');
+  });
+
+  it('reads tool and approval events and drops malformed ones', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await api.signIn('t');
+    fetchMock.mockResolvedValueOnce(
+      streamOf(
+        'event: tool\ndata: {"name":"write_file","phase":"start"}\n\n',
+        'event: approval\ndata: {"id":"abc","tool":"write_file","description":"Write x",' +
+          '"detail":"body","tainted":true,"created":1,"expires_in":120}\n\n',
+        'event: approval_done\ndata: {"id":"abc","outcome":"approved"}\n\n',
+        'event: tool\ndata: {"name":"write_file","phase":"exploded"}\n\n',
+        'event: approval\ndata: not json\n\n',
+        'data: [DONE]\n\n',
+      ),
+    );
+    const events = [];
+    for await (const e of api.chat('hi')) {
+      events.push(e);
+    }
+    expect(events).toEqual([
+      { type: 'tool', name: 'write_file', phase: 'start' },
+      {
+        type: 'approval',
+        approval: {
+          id: 'abc',
+          tool: 'write_file',
+          description: 'Write x',
+          detail: 'body',
+          tainted: true,
+          created: 1,
+          expires_in: 120,
+        },
+      },
+      { type: 'approval_done', id: 'abc', outcome: 'approved' },
+    ]);
+  });
+
+  it('answers an approval by id only', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await api.signIn('t');
+    fetchMock.mockResolvedValueOnce(new Response('{"id":"a/b","approved":false}', { status: 200 }));
+    await api.decide('a/b', false);
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe('/v1/approvals/a%2Fb');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({ approve: false });
   });
 });

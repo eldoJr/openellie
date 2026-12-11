@@ -1,15 +1,67 @@
-<div class="page-head">
-  <h1 id="page-title" tabindex="-1">Status</h1>
-  <button type="button" class="secondary" (click)="refresh()" [disabled]="loading()">Refresh</button>
+<app-page-header title="Status">
+  <button hlmBtn variant="ghost" size="sm" type="button" (click)="refresh()" [disabled]="loading()">
+    <ng-icon name="lucideRefreshCw" aria-hidden="true" [class.animate-spin]="loading()" />
+    Refresh
+  </button>
+</app-page-header>
+
+<div class="flex-1 overflow-y-auto">
+  <div class="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
+    @if (error()) {
+      <p
+        role="alert"
+        class="error border-destructive/30 bg-destructive/5 text-destructive rounded-lg border px-3 py-2 text-[13px]"
+      >
+        {{ error() }}
+      </p>
+    }
+
+    @if (status(); as s) {
+      <dl class="enter grid gap-3 sm:grid-cols-2">
+        @for (row of rows(); track row.label) {
+          <div class="bg-card rounded-xl border px-4 py-3">
+            <dt class="text-muted-foreground flex items-center gap-2 text-xs">
+              <ng-icon [name]="row.icon" class="text-[14px]" aria-hidden="true" />
+              {{ row.label }}
+            </dt>
+            <dd class="mt-1.5 flex items-center gap-2 text-[13px] font-medium">
+              <span
+                class="size-1.5 shrink-0 rounded-full"
+                [class]="row.ok ? 'bg-success' : 'bg-muted-foreground/40'"
+                aria-hidden="true"
+              ></span>
+              <span class="truncate" [class.font-mono]="row.mono">{{ row.value }}</span>
+            </dd>
+            @if (row.hint) {
+              <dd class="text-muted-foreground mt-1 text-xs">{{ row.hint }}</dd>
+            }
+          </div>
+        }
+      </dl>
+
+      <section aria-labelledby="tools-heading" class="enter space-y-2">
+        <h2 id="tools-heading" class="text-sm font-medium">Tools in the web chat</h2>
+        @if (s.tools.length === 0) {
+          <p class="text-muted-foreground text-[13px]">Tools are off.</p>
+        } @else {
+          <ul class="flex flex-wrap gap-1.5">
+            @for (t of s.tools; track t) {
+              <li hlmBadge variant="secondary" class="font-mono text-[11px] font-normal">
+                {{ t }}
+              </li>
+            }
+          </ul>
+          <p class="text-muted-foreground text-xs">
+            Reminders work in Telegram only, because they arrive as Telegram messages.
+          </p>
+        }
+      </section>
+    } @else if (loading()) {
+      <div class="grid gap-3 sm:grid-cols-2" aria-hidden="true">
+        @for (i of [1, 2, 3, 4]; track i) {
+          <hlm-skeleton class="h-[74px] rounded-xl" />
+        }
+      </div>
+    }
+  </div>
 </div>
-<p class="error" role="alert">{{ error() }}</p>
-@if (health(); as h) {
-  <dl class="facts">
-    <dt>Brain</dt>
-    <dd>{{ h.status }} (version {{ h.version }})</dd>
-    <dt>Model</dt>
-    <dd>{{ h.model_configured ? 'Configured' : 'No NVIDIA key. Run: openellie onboard' }}</dd>
-    <dt>Telegram</dt>
-    <dd>{{ h.telegram_configured ? 'Bot connected' : 'Off. Run: openellie telegram' }}</dd>
-  </dl>
-}

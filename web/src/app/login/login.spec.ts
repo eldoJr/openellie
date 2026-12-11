@@ -7,7 +7,10 @@ import { Login } from './login';
 describe('Login', () => {
   function setup(result: 'ok' | 'invalid' | 'unreachable') {
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), { provide: ApiService, useValue: { signIn: vi.fn().mockResolvedValue(result) } }],
+      providers: [
+        provideRouter([]),
+        { provide: ApiService, useValue: { signIn: vi.fn().mockResolvedValue(result) } },
+      ],
     });
     const fixture = TestBed.createComponent(Login);
     fixture.detectChanges();

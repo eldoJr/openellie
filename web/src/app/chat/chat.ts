@@ -1,29 +1,75 @@
-import { Component, ElementRef, OnInit, inject, signal, viewChild } from '@angular/core';
-import { ApiError, ApiService, ChatMessage } from '../core/api.service';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import {
+  lucideArrowUp,
+  lucideBan,
+  lucideCircleX,
+  lucidePlus,
+  lucideSquare,
+  lucideTriangleAlert,
+} from '@ng-icons/lucide';
+import { HlmBubbleImports } from '@spartan-ng/helm/bubble';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmKbdImports } from '@spartan-ng/helm/kbd';
+import { HlmMessageImports } from '@spartan-ng/helm/message';
+import { HlmMessageScrollerImports } from '@spartan-ng/helm/message-scroller';
+import { HlmSpinnerImports } from '@spartan-ng/helm/spinner';
+import { HlmTraceImports } from '@spartan-ng/helm/trace';
+import { ToolPhase } from '../core/api.service';
+import { ApprovalsStore } from '../core/approvals.store';
+import { ChatItem, ChatStore } from '../core/chat.store';
+import { ApprovalCard } from '../shared/approval-card';
+import { BrandMark } from '../shared/brand';
+import { PageHeader } from '../shared/page-header';
+import { RichText } from '../shared/rich-text';
+import { TOOL_ICONS, toolInfo } from '../shared/tools';
 
 @Component({
   selector: 'app-chat',
+  imports: [
+    NgIcon,
+    HlmBubbleImports,
+    HlmButtonImports,
+    HlmKbdImports,
+    HlmMessageImports,
+    HlmMessageScrollerImports,
+    HlmSpinnerImports,
+    HlmTraceImports,
+    ApprovalCard,
+    BrandMark,
+    PageHeader,
+    RichText,
+  ],
+  providers: [
+    provideIcons({
+      ...TOOL_ICONS,
+      lucideArrowUp,
+      lucideBan,
+      lucideCircleX,
+      lucidePlus,
+      lucideSquare,
+      lucideTriangleAlert,
+    }),
+  ],
   templateUrl: './chat.html',
+  host: { class: 'flex min-h-0 flex-1 flex-col' },
 })
 export class Chat implements OnInit {
-  private readonly api = inject(ApiService);
-  private readonly log = viewChild.required<ElementRef<HTMLElement>>('log');
-  private abort: AbortController | null = null;
-
-  protected readonly messages = signal<ChatMessage[]>([]);
+  protected readonly store = inject(ChatStore);
+  private readonly approvals = inject(ApprovalsStore);
   protected readonly draft = signal('');
-  protected readonly streaming = signal(false);
-  protected readonly error = signal('');
-  /** One polite announcement per reply. Announcing every token would be unusable. */
-  protected readonly announcement = signal('');
+  protected readonly suggestions = [
+    'Search the web for today’s top tech news',
+    'What did I tell you about my dentist?',
+    'Write a shopping list to list.txt',
+    'Work out 18% of 2,450 exactly',
+  ];
+  protected readonly subtitle = computed(() =>
+    this.approvals.count() > 0 ? `${this.approvals.count()} waiting for approval` : '',
+  );
 
-  async ngOnInit(): Promise<void> {
-    try {
-      this.messages.set(await this.api.history());
-      this.scrollToEnd(true);
-    } catch (e) {
-      this.error.set(e instanceof ApiError ? e.message : 'Could not load the conversation.');
-    }
+  ngOnInit(): Promise<void> {
+    return this.store.load();
   }
 
   protected onInput(event: Event): void {
@@ -46,76 +92,41 @@ export class Chat implements OnInit {
     form.requestSubmit();
   }
 
-  protected async send(event: Event): Promise<void> {
+  protected send(event: Event): void {
     event.preventDefault();
     const text = this.draft().trim();
-    if (!text || this.streaming()) {
+    if (!text || this.store.streaming()) {
       return;
     }
-    this.error.set('');
-    this.announcement.set('');
     this.draft.set('');
-    this.messages.update((m) => [...m, { role: 'user', content: text }, { role: 'assistant', content: '' }]);
-    this.streaming.set(true);
-    this.scrollToEnd(true);
-    this.abort = new AbortController();
-    try {
-      for await (const delta of this.api.chat(text, this.abort.signal)) {
-        this.appendToReply(delta);
-        this.scrollToEnd(false);
-      }
-      this.announcement.set('Ellie replied.');
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') {
-        this.announcement.set('Stopped.');
-      } else {
-        this.error.set(e instanceof ApiError ? e.message : 'Something went wrong.');
-        this.dropEmptyReply();
-      }
-    } finally {
-      this.streaming.set(false);
-      this.abort = null;
+    void this.store.send(text);
+  }
+
+  protected useSuggestion(text: string, box: HTMLTextAreaElement): void {
+    this.draft.set(text);
+    box.focus();
+  }
+
+  protected textOf(item: ChatItem): string {
+    return item.parts.map((p) => (p.kind === 'text' ? p.text : '')).join('');
+  }
+
+  protected toolLabel(name: string, phase: ToolPhase): string {
+    const info = toolInfo(name);
+    if (phase === 'start') {
+      return info.running;
     }
-  }
-
-  protected stop(): void {
-    this.abort?.abort();
-  }
-
-  protected async newConversation(): Promise<void> {
-    try {
-      await this.api.clearHistory();
-      this.messages.set([]);
-      this.error.set('');
-      this.announcement.set('Started a new conversation.');
-    } catch (e) {
-      this.error.set(e instanceof ApiError ? e.message : 'Could not clear the conversation.');
+    if (phase === 'declined') {
+      return `${info.running}: not approved`;
     }
+    return phase === 'error' ? `${info.running}: failed` : info.done;
   }
 
-  private appendToReply(delta: string): void {
-    this.messages.update((list) => {
-      const copy = [...list];
-      const last = copy[copy.length - 1];
-      copy[copy.length - 1] = { ...last, content: last.content + delta };
-      return copy;
-    });
+  protected toolIcon(name: string): string {
+    return toolInfo(name).icon;
   }
 
-  private dropEmptyReply(): void {
-    this.messages.update((list) =>
-      list.length > 0 && list[list.length - 1].content === '' ? list.slice(0, -1) : list,
-    );
-  }
-
-  /** Follow the stream only while the reader is already at the bottom. */
-  private scrollToEnd(force: boolean): void {
-    requestAnimationFrame(() => {
-      const el = this.log().nativeElement;
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      if (force || nearBottom) {
-        el.scrollTop = el.scrollHeight;
-      }
-    });
+  protected traceStatus(phase: ToolPhase): 'running' | 'error' | 'pending' | undefined {
+    return phase === 'start' ? 'running' : phase === 'error' ? 'error' : undefined;
   }
 }

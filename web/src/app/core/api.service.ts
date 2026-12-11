@@ -27,6 +27,38 @@ export interface ChatMessage {
   content: string;
 }
 
+export interface BrainStatus {
+  version: string;
+  model: string | null;
+  heavy_model: string | null;
+  telegram: boolean;
+  tools: string[];
+  web_search: boolean;
+  code_sandbox: boolean;
+  pending_approvals: number;
+}
+
+/** An action Ellie wants to take. The brain stores it; the client only answers by id. */
+export interface Approval {
+  id: string;
+  tool: string;
+  description: string;
+  detail: string;
+  tainted: boolean;
+  created: number;
+  expires_in: number;
+}
+
+export type ToolPhase = 'start' | 'ok' | 'error' | 'declined';
+export type ApprovalOutcome = 'approved' | 'cancelled' | 'expired';
+
+/** One event from the chat stream, in the order the brain sent it. */
+export type ChatEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'tool'; name: string; phase: ToolPhase }
+  | { type: 'approval'; approval: Approval }
+  | { type: 'approval_done'; id: string; outcome: ApprovalOutcome };
+
 export type SignInResult = 'ok' | 'invalid' | 'unreachable';
 
 export class ApiError extends Error {
@@ -77,6 +109,23 @@ export class ApiService {
     return this.json<Health>('/health', false);
   }
 
+  status(): Promise<BrainStatus> {
+    return this.json('/v1/status');
+  }
+
+  async approvals(): Promise<Approval[]> {
+    return (await this.json<{ approvals: Approval[] }>('/v1/approvals')).approvals;
+  }
+
+  /** Answer a waiting action. Rejects with status 404 if it expired or was answered. */
+  decide(id: string, approve: boolean): Promise<unknown> {
+    return this.json(`/v1/approvals/${encodeURIComponent(id)}`, true, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approve }),
+    });
+  }
+
   audit(limit = 100): Promise<{ events: AuditEvent[] }> {
     return this.json(`/v1/audit?limit=${limit}`);
   }
@@ -109,8 +158,11 @@ export class ApiService {
     return this.json('/v1/chat/history', true, { method: 'DELETE' });
   }
 
-  /** Streams the reply as text pieces. Throws ApiError if the model reports a problem. */
-  async *chat(message: string, signal?: AbortSignal): AsyncGenerator<string> {
+  /**
+   * Streams one turn: reply text, tool activity and approval requests.
+   * Throws ApiError if the brain reports a problem.
+   */
+  async *chat(message: string, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
     const response = await this.send('/v1/chat', true, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -136,9 +188,9 @@ export class ApiService {
           if (event.data === '[DONE]') {
             return;
           }
-          const delta = readField(event.data, 'delta');
-          if (delta) {
-            yield delta;
+          const parsed = toChatEvent(event.event, event.data);
+          if (parsed) {
+            yield parsed;
           }
         }
       }
@@ -190,6 +242,66 @@ export class ApiService {
   private async json<T>(path: string, auth = true, init: RequestInit = {}): Promise<T> {
     return (await this.send(path, auth, init)).json() as Promise<T>;
   }
+}
+
+function parseObject(data: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(data);
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const PHASES: readonly string[] = ['start', 'ok', 'error', 'declined'];
+const OUTCOMES: readonly string[] = ['approved', 'cancelled', 'expired'];
+
+/** Check the shape of each event: anything unexpected is dropped, never guessed at. */
+export function toChatEvent(kind: string, data: string): ChatEvent | null {
+  const o = parseObject(data);
+  if (!o) {
+    return null;
+  }
+  const str = (k: string) => (typeof o[k] === 'string' ? (o[k] as string) : null);
+  if (kind === 'message') {
+    const text = str('delta');
+    return text ? { type: 'delta', text } : null;
+  }
+  if (kind === 'tool') {
+    const name = str('name');
+    const phase = str('phase');
+    return name && phase && PHASES.includes(phase)
+      ? { type: 'tool', name, phase: phase as ToolPhase }
+      : null;
+  }
+  if (kind === 'approval') {
+    const id = str('id');
+    const tool = str('tool');
+    const description = str('description');
+    if (!id || !tool || description === null) {
+      return null;
+    }
+    return {
+      type: 'approval',
+      approval: {
+        id,
+        tool,
+        description,
+        detail: str('detail') ?? '',
+        tainted: o['tainted'] === true,
+        created: typeof o['created'] === 'number' ? o['created'] : Date.now() / 1000,
+        expires_in: typeof o['expires_in'] === 'number' ? o['expires_in'] : 0,
+      },
+    };
+  }
+  if (kind === 'approval_done') {
+    const id = str('id');
+    const outcome = str('outcome');
+    return id && outcome && OUTCOMES.includes(outcome)
+      ? { type: 'approval_done', id, outcome: outcome as ApprovalOutcome }
+      : null;
+  }
+  return null;
 }
 
 function readField(data: string, field: string): string | undefined {

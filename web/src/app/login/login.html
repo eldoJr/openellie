@@ -1,35 +1,73 @@
-<main class="login" id="main">
-  <h1 id="page-title" tabindex="-1"><span aria-hidden="true">🦞</span> openellie</h1>
-  <p>Sign in with the local API token. It stays in this tab's memory only, so reloading the page signs you out.</p>
-
-  <form (submit)="submit($event, token)" novalidate>
-    <label for="token">Local API token</label>
-    <p id="token-hint" class="hint">
-      Copy it without showing it: <code>pbcopy &lt; ~/.openellie/api_token</code>
-    </p>
-    <div class="row">
-      <input
-        #token
-        id="token"
-        name="token"
-        [type]="revealed() ? 'text' : 'password'"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        required
-        aria-describedby="token-hint token-error"
-        [attr.aria-invalid]="error() ? 'true' : null"
-      />
-      <button
-        type="button"
-        class="secondary"
-        [attr.aria-pressed]="revealed()"
-        (click)="toggleReveal()"
-      >
-        Show token
-      </button>
+<main id="main" class="flex min-h-dvh items-center justify-center px-4">
+  <div class="enter w-full max-w-sm">
+    <div class="mb-6 flex flex-col items-center text-center">
+      <app-brand-mark [size]="36" />
+      <h1 id="page-title" tabindex="-1" class="mt-4 text-lg font-semibold tracking-tight">
+        Sign in to Ellie
+      </h1>
+      <p class="text-muted-foreground mt-1 text-[13px]">
+        Use the local API token. It stays in this tab’s memory only, so reloading signs you out.
+      </p>
     </div>
-    <p id="token-error" class="error" role="alert">{{ error() }}</p>
-    <button type="submit" [disabled]="checking()">{{ checking() ? 'Checking…' : 'Sign in' }}</button>
-  </form>
+
+    <form
+      class="bg-card space-y-4 rounded-xl border p-5 shadow-xs"
+      (submit)="submit($event, token)"
+      novalidate
+    >
+      <div class="space-y-1.5">
+        <label hlmLabel for="token" class="text-[13px]">Local API token</label>
+        <div class="flex gap-1.5">
+          <input
+            #token
+            hlmInput
+            id="token"
+            name="token"
+            class="font-mono"
+            [type]="revealed() ? 'text' : 'password'"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            required
+            aria-describedby="token-hint token-error"
+            [attr.aria-invalid]="error() ? 'true' : null"
+          />
+          <button
+            hlmBtn
+            variant="outline"
+            size="icon"
+            type="button"
+            class="shrink-0"
+            [attr.aria-pressed]="revealed()"
+            (click)="toggleReveal()"
+          >
+            <ng-icon [name]="revealed() ? 'lucideEyeOff' : 'lucideEye'" aria-hidden="true" />
+            <span class="sr-only">Show token</span>
+          </button>
+        </div>
+        <p id="token-hint" class="text-muted-foreground text-xs">
+          Copy it without showing it:
+          <code class="bg-muted rounded px-1 py-0.5 font-mono text-[11px]"
+            >pbcopy &lt; ~/.openellie/api_token</code
+          >
+        </p>
+        <p id="token-error" class="text-destructive min-h-4 text-xs font-medium" role="alert">
+          {{ error() }}
+        </p>
+      </div>
+      <button hlmBtn type="submit" class="w-full" [disabled]="checking()">
+        @if (checking()) {
+          <hlm-spinner class="size-3.5" aria-hidden="true" />
+          Checking…
+        } @else {
+          Sign in
+        }
+      </button>
+    </form>
+
+    <p class="text-muted-foreground mt-4 flex items-center justify-center gap-1.5 text-[11px]">
+      <ng-icon name="lucideKeyRound" aria-hidden="true" />
+      Only this Mac can reach the brain.
+    </p>
+  </div>
 </main>

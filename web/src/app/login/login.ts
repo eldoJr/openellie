@@ -1,9 +1,25 @@
 import { Component, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import { lucideEye, lucideEyeOff, lucideKeyRound } from '@ng-icons/lucide';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmInputImports } from '@spartan-ng/helm/input';
+import { HlmLabelImports } from '@spartan-ng/helm/label';
+import { HlmSpinnerImports } from '@spartan-ng/helm/spinner';
 import { ApiService } from '../core/api.service';
+import { BrandMark } from '../shared/brand';
 
 @Component({
   selector: 'app-login',
+  imports: [
+    NgIcon,
+    HlmButtonImports,
+    HlmInputImports,
+    HlmLabelImports,
+    HlmSpinnerImports,
+    BrandMark,
+  ],
+  providers: [provideIcons({ lucideEye, lucideEyeOff, lucideKeyRound })],
   templateUrl: './login.html',
 })
 export class Login {
