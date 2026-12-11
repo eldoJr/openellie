@@ -12,18 +12,27 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 from collections import defaultdict
 
 import httpx
 
 from .allowlist import Allowlist
+from .attachments import (
+    UNTRUSTED_NOTE,
+    Attachment,
+    AttachmentError,
+    build_message,
+    classify,
+)
 from .audit import AuditLog
 from .config import Settings
 from .memory import Memory, NoteError
 from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
 from .policy import Policy
+from .router import ModelRouter
 
 # These log full request URLs, which contain the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -36,14 +45,24 @@ TG_TEXT_LIMIT = 4096
 CHUNK_LIMIT = 4000  # leave headroom under Telegram's hard limit
 HELP_TEXT = (
     "Ahoy! I'm Ellie 🦞 Ask me anything.\n\n"
+    "Send a photo or a text file and I will read it.\n"
+    "/deep <question> uses the big model (slower)\n"
     "/remember <text> saves a note about you\n"
     "/notes lists your notes\n"
     "/forget <number> deletes a note\n"
     "/reset clears our conversation"
 )
+FALLBACK_NOTICE = "(The big model is busy, so the fast one answered.)\n\n"
 EDIT_INTERVAL_S = 1.0  # Telegram throttles edits, roughly one per second per chat
 MAX_HISTORY_CHARS = 12_000
 MAX_NOTE_LIST_CHARS = 3500
+
+
+def _limit_text(settings: Settings) -> str:
+    limit = settings.max_attachment_bytes
+    if limit >= 1_000_000:
+        return f"The limit is {limit / 1_000_000:g} MB."
+    return f"The limit is {limit} bytes."
 
 
 class TelegramApiError(Exception):
@@ -61,6 +80,7 @@ class TelegramClient:
         base: str = API_BASE,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
+        self._file_prefix = f"{base}/file/bot{token}/"
         self._http = httpx.AsyncClient(
             base_url=f"{base}/bot{token}/",
             # Long polling holds a request open for up to 30s, so reads need a longer timeout.
@@ -115,6 +135,27 @@ class TelegramClient:
             if "not modified" in str(exc):
                 return
             raise
+
+    async def get_file(self, file_id: str) -> dict:
+        return await self.call("getFile", file_id=file_id)
+
+    async def download_file(self, file_path: str, max_bytes: int) -> bytes:
+        """Download a file, stopping as soon as it exceeds `max_bytes`."""
+        if not re.fullmatch(r"[A-Za-z0-9_./-]+", file_path) or ".." in file_path:
+            raise TelegramApiError("unexpected file path")
+        try:
+            async with self._http.stream("GET", self._file_prefix + file_path) as resp:
+                if resp.status_code != 200:
+                    raise TelegramApiError(f"download failed (status {resp.status_code})")
+                data = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    data += chunk
+                    if len(data) > max_bytes:
+                        raise TelegramApiError("file too large")
+                return bytes(data)
+        except httpx.HTTPError as exc:
+            # Never include str(exc): it can contain the URL, and so the token.
+            raise TelegramApiError(f"network error: {type(exc).__name__}") from None
 
     async def send_chat_action(self, chat_id: int, action: str = "typing") -> None:
         with contextlib.suppress(TelegramApiError):
@@ -195,7 +236,6 @@ class TelegramBot:
         memory: Memory | None = None,
     ):
         self.client = client
-        self._nim = nim
         self.allowlist = allowlist
         self._settings = settings
         self._poll_timeout = poll_timeout
@@ -205,6 +245,7 @@ class TelegramBot:
         self.memory = memory or Memory(None)
         self._locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.audit = audit or AuditLog(None)
+        self._router = ModelRouter(nim, settings, self.audit) if nim else None
         self._policy = Policy(settings, allowlist, self.audit)
         self._tasks: set[asyncio.Task] = set()
 
@@ -297,28 +338,99 @@ class TelegramBot:
 
         text = msg.get("text")
         if not isinstance(text, str):
-            await self.client.send_message(chat_id, "I can only read text for now. 🦞")
+            await self._handle_attachment(msg, chat_id, user_id)
             return
         command, _, arg = text.partition(" ")
-        is_command = command.startswith("/")
-        if is_command and await self._command(
-            chat_id, user_id, command.split("@")[0].lower(), arg.strip()
-        ):
-            return
+        deep = False
+        if command.startswith("/"):
+            name = command.split("@")[0].lower()
+            if name == "/deep":
+                if not arg.strip():
+                    await self.client.send_message(
+                        chat_id, "Use /deep <question> for the big model. It is slower."
+                    )
+                    return
+                text, deep = arg.strip(), True
+            elif await self._command(chat_id, user_id, name, arg.strip()):
+                return
 
-        if self._nim is None:
+        if self._router is None:
             await self.client.send_message(
                 chat_id, "My model is not configured. Run: openellie onboard"
             )
             return
-        decision = self._policy.admit(user_id, text)
+        decision = self._policy.admit(user_id, text, heavy=deep)
         if not decision.allowed:
             if decision.reply:
                 await self.client.send_message(chat_id, decision.reply)
             return
 
         async with self._locks[chat_id]:  # keep one chat's replies in order
-            await self._respond(chat_id, user_id, text)
+            await self._respond(chat_id, user_id, text, deep=deep)
+
+    async def _handle_attachment(self, msg: dict, chat_id: int, user_id: int) -> None:
+        """Photos, image files and plain text files. Everything in them is untrusted."""
+        send = self.client.send_message
+        ref = self._pick_file(msg)
+        if ref is None:
+            await send(chat_id, "I can read text, photos, JPEG/PNG/WebP images and text files. 🦞")
+            return
+        if ref == "too_large":
+            await send(chat_id, f"That file is too big. {_limit_text(self._settings)}")
+            return
+        if self._router is None:
+            await send(chat_id, "My model is not configured. Run: openellie onboard")
+            return
+        caption = msg.get("caption") if isinstance(msg.get("caption"), str) else ""
+        decision = self._policy.admit(user_id, caption, heavy=True)
+        if not decision.allowed:
+            if decision.reply:
+                await send(chat_id, decision.reply)
+            return
+
+        file_id, name = ref
+        limit = self._settings.max_attachment_bytes
+        try:
+            info = await self.client.get_file(file_id)
+            if (info.get("file_size") or 0) > limit:
+                raise AttachmentError(f"That file is too big. {_limit_text(self._settings)}")
+            data = await self.client.download_file(info["file_path"], limit)
+            attachment = classify(data, name)
+        except AttachmentError as exc:
+            self.audit.record("attachment_rejected", user_id=user_id)
+            await send(chat_id, str(exc))
+            return
+        except (TelegramApiError, KeyError) as exc:
+            log.warning("attachment download failed: %s", type(exc).__name__)
+            self.audit.record("attachment_failed", user_id=user_id)
+            await send(chat_id, "I could not download that file. Please try again.")
+            return
+        self.audit.record("attachment", user_id=user_id, file_type=attachment.kind, bytes=len(data))
+        async with self._locks[chat_id]:
+            await self._respond(chat_id, user_id, caption, attachment)
+
+    def _pick_file(self, msg: dict) -> tuple[str, str] | str | None:
+        """Choose what to download: (file_id, name), "too_large", or None if unsupported."""
+        limit = self._settings.max_attachment_bytes
+        photos = msg.get("photo")
+        if isinstance(photos, list) and photos:
+            fits = [
+                p
+                for p in photos
+                if isinstance(p, dict)
+                and isinstance(p.get("file_id"), str)
+                and (p.get("file_size") or 0) <= limit
+            ]
+            if not fits:
+                return "too_large"
+            best = max(fits, key=lambda p: p.get("file_size") or 0)
+            return best["file_id"], "photo.jpg"
+        doc = msg.get("document")
+        if isinstance(doc, dict) and isinstance(doc.get("file_id"), str):
+            if (doc.get("file_size") or 0) > limit:
+                return "too_large"
+            return doc["file_id"], doc.get("file_name") or "file"
+        return None
 
     async def _command(self, chat_id: int, user_id: int, command: str, arg: str) -> bool:
         """Handle a slash command. Returns True if the text was a known command."""
@@ -354,15 +466,37 @@ class TelegramBot:
             return False
         return True
 
-    async def _respond(self, chat_id: int, user_id: int, text: str) -> None:
+    async def _respond(
+        self,
+        chat_id: int,
+        user_id: int,
+        text: str,
+        attachment: Attachment | None = None,
+        deep: bool = False,
+    ) -> None:
         history = self.memory.history(chat_id, self._settings.history_messages, MAX_HISTORY_CHARS)
         system = SYSTEM_PROMPT + self.memory.notes_prompt(user_id)
-        messages = [Message("system", system), *history, Message("user", text)]
+        if attachment is None:
+            user_turn = Message("user", text)
+        else:
+            system += UNTRUSTED_NOTE
+            user_turn = build_message(text, attachment, self._settings.max_text_attachment_chars)
+        messages = [Message("system", system), *history, user_turn]
+
+        asked_for_heavy = deep or attachment is not None
+        routed = self._router.reply(
+            messages,
+            vision=attachment is not None and attachment.kind == "image",
+            prefer_heavy=asked_for_heavy,
+        )
         await self.client.send_chat_action(chat_id)
         out = StreamingMessage(self.client, chat_id, self._edit_interval)
         reply: list[str] = []
         try:
-            async for delta in self._nim.stream_chat(messages):
+            async for delta in routed:
+                if not reply and routed.fell_back_from and asked_for_heavy:
+                    # Be honest when the user asked for the big model and got the fast one.
+                    await out.feed(FALLBACK_NOTICE)
                 reply.append(delta)
                 await out.feed(delta)
             await out.finish()
@@ -372,5 +506,13 @@ class TelegramBot:
             await out.fail(f"Sorry, the model had a problem: {exc}")
             return
         answer = "".join(reply)
-        self.memory.add_exchange(chat_id, text, answer)
-        self.audit.record("reply", user_id=user_id, chars_in=len(text), chars_out=len(answer))
+        # Memory keeps a short placeholder, never the file or image itself.
+        stored = text if attachment is None else f"[{attachment.label}] {text}".strip()
+        self.memory.add_exchange(chat_id, stored, answer)
+        self.audit.record(
+            "reply",
+            user_id=user_id,
+            chars_in=len(text),
+            chars_out=len(answer),
+            model=routed.model,
+        )

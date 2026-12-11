@@ -331,8 +331,8 @@ Security notes for this stack:
 3. **Policy engine and audit log (built):** approval, size, per-minute and daily limits in one `Policy`; SQLite audit log without message text; `audit` and `doctor` commands. The confirmation flow for side-effect tools comes with the first tools.
 4. **Memory (built):** conversation history and user-saved notes in SQLite (`/remember`, `/notes`, `/forget`, `/reset` in Telegram). Retention: history 30 days, set with `memory_retention_days`. Notes are added only by you, never by the model. Searchable memory (FTS5) and model-suggested notes with confirmation are later.
 5. **Web UI (built):** Angular app served by the brain on localhost. Sign in by pasting the local API token (kept in tab memory only). Pages: chat with streaming, status, approvals (with a confirmation dialog), audit log. Hardened with CSP, host and origin checks, and no HTML injection of model output.
-6. **Images and documents:** read attachments with the Heavy model, labelled as untrusted data.
-7. **Model routing and fallback:** Fast and Heavy models, retry and fallback on rate limits.
+6. **Images and documents (built, image path not yet verified live):** Telegram photos, JPEG/PNG/WebP files and plain text files go to the Heavy model, labelled as untrusted data. Type is decided from the bytes, size is capped (4 MB), and memory stores only a placeholder. PDFs are deferred: they need a PDF library and isolation, which is a separate decision.
+7. **Model routing and fallback (built):** fast model for chat, heavy model for photos, files and `/deep <question>`. If a model fails before its first token, the router retries once and then tries the other model. A circuit breaker pauses a model after repeated failures. Photos never fall back to the text-only model. Fallback to a different provider (LiteLLM) is not built, because no second provider is configured.
 8. **Voice:** Telegram voice notes with hosted speech, then the native phone app over Tailscale.
 9. **First tools:** read-only and confirm-first tools (for example reminders), then sandboxed execution.
 10. **Personality and polish:** lobster persona file, docs, signed releases.

@@ -8,6 +8,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -29,9 +30,9 @@ class NimError(Exception):
 @dataclass
 class Message:
     role: str  # "system" | "user" | "assistant"
-    content: str
+    content: str | list[dict[str, Any]]  # a list holds OpenAI-style multimodal parts
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, Any]:
         return {"role": self.role, "content": self.content}
 
 
@@ -83,8 +84,17 @@ class NimClient:
         model: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 1024,
+        reasoning: dict[str, Any] | None = None,
+        max_retries: int | None = None,
     ) -> AsyncIterator[str]:
-        """Yield text deltas. Retries (with backoff) only before the first token."""
+        """Yield text deltas. Retries (with backoff) only before the first token.
+
+        `max_retries` overrides the client default. The router lowers it when another
+        model is available, so a failing model does not delay the fallback.
+
+        `reasoning` replaces the default "thinking off" setting. The heavy model takes
+        `{"reasoning_effort": "low"}` instead of chat_template_kwargs.
+        """
         payload = {
             "model": model or self._model,
             "messages": [m.to_dict() for m in messages],
@@ -92,11 +102,14 @@ class NimClient:
             "max_tokens": max_tokens,
             "stream": True,
         }
-        if not self._thinking:
+        if reasoning is not None:
+            payload.update(reasoning)
+        elif not self._thinking:
             # Nemotron reasons before answering by default. For chat, that delayed the
             # first answer token from ~0.3s to ~2.8s in our benchmark (scripts/bench_ttft.py).
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         started = time.monotonic()
+        limit = self._max_retries if max_retries is None else max_retries
         attempt = 0
         while True:
             try:
@@ -105,9 +118,11 @@ class NimClient:
                 return
             except _Retryable as exc:
                 attempt += 1
-                if attempt > self._max_retries:
+                if attempt > limit:
                     raise NimError(str(exc), exc.status) from None
-                delay = exc.retry_after or min(2 ** (attempt - 1), 8)
+                delay = (
+                    exc.retry_after if exc.retry_after is not None else min(2 ** (attempt - 1), 8)
+                )
                 log.warning("NIM busy (status %s), retry %d in %.1fs", exc.status, attempt, delay)
                 await asyncio.sleep(delay)
 
@@ -119,8 +134,12 @@ class NimClient:
                     raise NimError("NVIDIA rejected the API key", resp.status_code)
                 if resp.status_code in RETRY_STATUSES:
                     retry_after = _parse_retry_after(resp.headers.get("retry-after"))
+                    reason = _upstream_reason(await resp.aread())
+                    detail = f": {self._err(reason)}" if reason else ""
                     raise _Retryable(
-                        f"NVIDIA is busy (status {resp.status_code})", resp.status_code, retry_after
+                        f"NVIDIA is busy (status {resp.status_code}){detail}",
+                        resp.status_code,
+                        retry_after,
                     )
                 if resp.status_code != 200:
                     body = (await resp.aread()).decode("utf-8", "replace")
@@ -156,6 +175,17 @@ class _Retryable(Exception):
 
 
 _DONE = object()
+
+
+def _upstream_reason(body: bytes) -> str:
+    """Short human-readable reason from an NVIDIA error body, or an empty string."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return ""
+    error = data.get("error") if isinstance(data, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    return message.strip()[:120] if isinstance(message, str) else ""
 
 
 def _parse_retry_after(value: str | None) -> float | None:

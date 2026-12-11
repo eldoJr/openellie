@@ -26,11 +26,18 @@ class FakeTelegram:
     def __init__(self):
         self.calls: list[tuple[str, dict]] = []
         self.nim_requests: list[dict] = []
+        self.files: dict[str, bytes] = {}
+        self.reported_size: dict[str, int] = {}
         self.updates: list[dict] = []
         self.fail_next: dict | None = None
         self._next_id = 1000
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if "/file/bot" in request.url.path:  # file download, not an API method
+            path = request.url.path.split("/file/bot", 1)[1].split("/", 1)[1]
+            self.calls.append(("download", {"path": path}))
+            body = self.files.get(path)
+            return httpx.Response(200, content=body) if body is not None else httpx.Response(404)
         method = request.url.path.rsplit("/", 1)[-1]
         params = json.loads(request.content or b"{}")
         self.calls.append((method, params))
@@ -39,6 +46,20 @@ class FakeTelegram:
             return httpx.Response(200, json=body)
         if method == "getMe":
             return httpx.Response(200, json={"ok": True, "result": {"username": "ellie_bot"}})
+        if method == "getFile":
+            fid = params["file_id"]
+            data = self.files.get(fid, b"")
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "result": {
+                        "file_id": fid,
+                        "file_size": self.reported_size.get(fid, len(data)),
+                        "file_path": fid,
+                    },
+                },
+            )
         if method == "getUpdates":
             ups, self.updates = self.updates, []
             return httpx.Response(200, json={"ok": True, "result": ups})
@@ -122,7 +143,7 @@ async def test_non_text_gets_polite_notice(tmp_path):
     update = msg(OWNER)
     del update["message"]["text"]
     await bot.handle_update(update)
-    assert "only read text" in fake.sent("sendMessage")[0]["text"]
+    assert "I can read text" in fake.sent("sendMessage")[0]["text"]
 
 
 async def test_reset_clears_history(tmp_path):

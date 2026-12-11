@@ -45,6 +45,7 @@ class Policy:
         self._today = today
         self._recent: dict[int, deque[float]] = defaultdict(deque)
         self._daily: dict[int, tuple[date, int]] = {}
+        self._daily_heavy: dict[int, tuple[date, int]] = {}
         self._ignored_logged: dict[int, float] = {}
 
     def is_approved(self, user_id: int) -> bool:
@@ -58,8 +59,11 @@ class Policy:
             self._audit.record("ignored_unapproved", user_id=user_id)
         return False
 
-    def admit(self, user_id: int, text: str) -> Decision:
-        """Decide whether an approved user's message may be sent to the model."""
+    def admit(self, user_id: int, text: str, *, heavy: bool = False) -> Decision:
+        """Decide whether an approved user's message may be sent to the model.
+
+        Requests for the heavy model (photos, files, /deep) also have their own daily cap.
+        """
         s = self._settings
         if len(text) > s.max_message_chars:
             return self._deny(
@@ -83,8 +87,20 @@ class Policy:
                 user_id, "daily_limit", "Daily request limit reached. Try again tomorrow."
             )
 
+        h_day, h_count = self._daily_heavy.get(user_id, (self._today(), 0))
+        if h_day != self._today():
+            h_count = 0
+        if heavy and h_count >= s.daily_heavy_limit:
+            return self._deny(
+                user_id,
+                "daily_heavy_limit",
+                "Daily limit for photos, files and /deep reached. Normal chat still works.",
+            )
+
         window.append(now)
         self._daily[user_id] = (self._today(), count + 1)
+        if heavy:
+            self._daily_heavy[user_id] = (self._today(), h_count + 1)
         return Decision(True)
 
     def _deny(self, user_id: int, reason: str, reply: str) -> Decision:

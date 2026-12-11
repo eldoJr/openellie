@@ -24,6 +24,7 @@ from .config import Settings
 from .memory import Memory
 from .nim import Message, NimClient, NimError
 from .persona import SYSTEM_PROMPT
+from .router import ModelRouter
 from .telegram import TelegramBot
 
 log = logging.getLogger("openellie.api")
@@ -73,6 +74,8 @@ def create_app(
     memory: Memory | None = None,
     ui_dir: Path | None = None,
 ) -> FastAPI:
+    router = ModelRouter(nim, settings, audit) if nim else None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         task = asyncio.create_task(bot.run()) if bot else None
@@ -139,7 +142,7 @@ def create_app(
 
     @app.post("/v1/chat", dependencies=[Depends(require_token)])
     async def chat(body: ChatRequest) -> StreamingResponse:
-        if nim is None:
+        if router is None:
             raise HTTPException(503, "No NVIDIA API key configured. Run: openellie onboard")
         if len(body.message) > settings.max_message_chars:
             raise HTTPException(413, "message too long")
@@ -150,7 +153,7 @@ def create_app(
         async def events() -> AsyncIterator[str]:
             reply: list[str] = []
             try:
-                async for delta in nim.stream_chat(messages):
+                async for delta in router.reply(messages):
                     reply.append(delta)
                     yield f"data: {json.dumps({'delta': delta})}\n\n"
             except NimError as exc:

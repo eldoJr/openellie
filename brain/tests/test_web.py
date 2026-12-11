@@ -110,3 +110,31 @@ def test_ui_is_served_and_api_routes_still_win(tmp_path):
     assert page.headers["content-security-policy"] == CSP
     assert c.get("/v1/ping").status_code == 401  # not shadowed by the static mount
     assert c.get("/health").json()["status"] == "ok"
+
+
+def test_web_chat_falls_back_when_the_fast_model_is_down():
+    from openellie.config import Settings as S
+
+    def handler(request):
+        import json as j
+
+        model = j.loads(request.content)["model"]
+        if model == S().model:
+            return httpx.Response(503, headers={"retry-after": "0"})
+        return sse_ok("from the heavy model")
+
+    nim = NimClient(
+        "nvapi-KEYKEYKEYKEY",
+        "https://example.test/v1",
+        "m",
+        max_retries=0,
+        transport=httpx.MockTransport(handler),
+    )
+    audit = AuditLog(None)
+    c = TestClient(
+        create_app(Settings(), TOKEN, nim, audit=audit, memory=Memory(None)),
+        base_url="http://127.0.0.1:8787",
+    )
+    r = c.post("/v1/chat", json={"message": "hi"}, headers=H)
+    assert "from the heavy model" in r.text
+    assert "model_fallback" in [e["kind"] for e in audit.recent()]
