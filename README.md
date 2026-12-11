@@ -93,7 +93,7 @@ Who and what we defend against:
 | **Secrets** | Stored in the OS keychain, or in a file with `0600` permissions. Never printed, never logged, never passed on a command line, and redacted from model input and chat output. |
 | **Limits** | Per-turn cap on tool calls, per-day cap on model requests, and a message size limit, so a loop or an attacker cannot drain your quota. |
 | **Logs and data** | Local only. Audit log of every tool call and approval. Configurable retention. Easy command to delete all data. |
-| **Supply chain** | Few dependencies, pinned versions with a lockfile, dependency audit in CI, signed releases. |
+| **Supply chain** | Few dependencies. Lockfiles with exact versions for all three parts (`brain/requirements*.lock` with SHA-256 hashes, `cli/Cargo.lock`, `web/package-lock.json`). CI checks the locks are current and audits them for known vulnerabilities on every push and weekly. CI actions are pinned to commit hashes. Signed releases: not yet. |
 | **Updates** | No automatic update check and no telemetry. You update when you choose to. |
 
 ## Features
@@ -239,14 +239,18 @@ The personality file is trusted configuration. It is stored locally, read-only t
 
 ## Development
 
-Prerequisites: macOS, Python 3.12+, Rust (stable), Node (for the later Angular UI).
+Prerequisites: macOS, Python 3.15 (what CI uses; 3.12+ should work), Rust (stable), Node 26.
 
 ```bash
 # Brain (Python)
 cd brain
-python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements-dev.lock   # exact versions, hash-checked
+.venv/bin/pip install --no-deps --no-build-isolation -e .
 .venv/bin/pytest            # tests
 .venv/bin/ruff check .      # lint
+scripts/lock.sh             # after changing dependencies in pyproject.toml
+scripts/lock.sh --upgrade   # move to the newest allowed versions (review the diff)
 
 # Web UI (Angular)
 cd web
@@ -279,6 +283,17 @@ openellie audit             # recent events (who, what kind, sizes; never messag
 openellie doctor            # check permissions, bind address, Keychain and service health
 openellie service install   # start the brain (and SearXNG) at login, restart on crash
 ```
+
+**Continuous integration** (`.github/workflows/ci.yml`) runs on every push to `main`, every pull request, weekly, and on demand. Jobs:
+
+| Job | Runner | Checks |
+| --- | --- | --- |
+| Brain (Python) | macOS | hash-checked install, lockfiles current, ruff lint and format, all tests including the real code sandbox |
+| Terminal app (Rust) | macOS | `cargo fmt`, `clippy` with warnings as errors, tests, all with the lockfile |
+| Web UI (Angular) | Linux | `npm ci`, tests, production build |
+| Dependency audit | Linux | `pip-audit`, `npm audit` (moderate and up), `cargo audit` |
+
+The brain and terminal-app jobs run on macOS because the sandbox, Keychain and launchd only exist there. The repository is public, so macOS runners are free.
 
 Layout:
 

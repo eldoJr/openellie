@@ -1,7 +1,28 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
-import { ApiService } from '../core/api.service';
+import { ApiError, ApiService } from '../core/api.service';
 import { Chat } from './chat';
+
+/**
+ * Wait until `check` passes, re-rendering between tries. A reply streams through several
+ * async steps, so a fixed number of ticks is not enough on a slow or cold machine.
+ */
+async function until(fixture: ComponentFixture<unknown>, check: () => void, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    await fixture.whenStable();
+    fixture.detectChanges();
+    try {
+      check();
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) {
+        throw error;
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+}
 
 function reply(...parts: string[]) {
   return async function* () {
@@ -43,13 +64,12 @@ describe('Chat', () => {
     const { fixture, el, api, type, enter } = setup(reply('Hel', 'lo'));
     await type('hi there');
     enter();
-    await fixture.whenStable();
-    await new Promise((r) => setTimeout(r));
-    await fixture.whenStable();
+    await until(fixture, () => {
+      expect(el.querySelector('[role="status"]')?.textContent).toContain('Ellie replied');
+    });
     expect(api.chat).toHaveBeenCalledWith('hi there', expect.anything());
     const texts = [...el.querySelectorAll('.messages .text')].map((n) => n.textContent);
     expect(texts).toEqual(['hi there', 'Hello']);
-    expect(el.querySelector('[role="status"]')?.textContent).toContain('Ellie replied');
   });
 
   it('does not send while an input method is composing', async () => {
@@ -77,26 +97,24 @@ describe('Chat', () => {
     const { fixture, el, type, enter } = setup(reply(evil));
     await type('hi');
     enter();
-    await fixture.whenStable();
-    await new Promise((r) => setTimeout(r));
-    await fixture.whenStable();
+    await until(fixture, () => {
+      expect(el.querySelectorAll('.messages .text')[1]?.textContent).toBe(evil);
+    });
     expect(el.querySelector('.messages img')).toBeNull();
     expect(el.querySelector('.messages script')).toBeNull();
-    expect(el.querySelectorAll('.messages .text')[1].textContent).toBe(evil);
   });
 
   it('shows an alert and removes the empty reply when the model fails', async () => {
-    const failing = async function* () {
-      throw new (await import('../core/api.service')).ApiError('NVIDIA is busy', null);
-      yield '';
+    const failing = async function* (): AsyncGenerator<string> {
+      yield* [];
+      throw new ApiError('NVIDIA is busy', null);
     };
-    const { fixture, el, type, enter } = setup(failing as never);
+    const { fixture, el, type, enter } = setup(failing);
     await type('hi');
     enter();
-    await fixture.whenStable();
-    await new Promise((r) => setTimeout(r));
-    await fixture.whenStable();
-    expect(el.querySelector('.error')?.textContent).toContain('NVIDIA is busy');
+    await until(fixture, () => {
+      expect(el.querySelector('.error')?.textContent).toContain('NVIDIA is busy');
+    });
     expect(el.querySelectorAll('.messages li').length).toBe(1);
   });
 });

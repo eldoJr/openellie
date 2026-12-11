@@ -110,6 +110,17 @@ The model streams its reasoning first, and that reasoning is hidden from the use
 - Not tested: a real log-out and log-in or a reboot (RunAtLoad is what makes that work), the Telegram bot under launchd (off in the test to avoid two bots polling the same token), and the code-sandbox self-test under launchd.
 - Open: logs rotate only at install, so a long-running brain's log grows until the next install. A size-based rotation inside the brain is the fix. Open: preventing sleep on power (`caffeinate -s` as a third agent, or a `pmset` setting). Open: a config error makes the brain exit with code 2 and launchd retries every 30 s, which repeats the error in the log.
 
+## CI and lockfiles (2026-12-11)
+
+- Python lockfiles are made with pip-tools 7.7 (`brain/scripts/lock.sh`), with SHA-256 hashes and `--require-hashes` installs. The dev lock includes the build backend (setuptools) so the editable install needs nothing unchecked from the network. Locked versions matched the existing `.venv` exactly.
+- Gotcha: pip reads every `PIP_*` environment variable as one of its own options, so a variable called `PIP_COMPILE` broke pip-compile (`--compile` expects a boolean). The script uses `LOCK_TOOL`.
+- `lock.sh --check` keeps existing pins and compares, so new upstream releases do not fail CI. It does fail when `pyproject.toml` changes without re-locking (tested by adding a dependency). Rare false alarm: a project uploading an extra wheel for an existing version changes the hash list.
+- Audits on 2026-12-11: pip-audit 2.10.1 found nothing, npm audit found 0 vulnerabilities, cargo-audit 0.23.0 checked 180 crates against 1641 advisories and found nothing.
+- Running the CI steps on a clean copy found a **flaky web test** (2 failures in 8 runs): it waited a fixed number of ticks while the fake reply did a dynamic import. Fixed by waiting for the result instead. 15 of 15 runs passed afterwards.
+- The workflow passed actionlint 1.7.12 (checksum-verified binary). shellcheck is not installed, so the shell inside `run:` steps was not linted.
+- **Not yet verified: the first real run on GitHub.** The biggest unknown is the code-sandbox tests on GitHub's Python 3.15 build, which may live at a different path than Homebrew's and need extra sandbox rules.
+- Open: Dependabot or Renovate to propose dependency updates as pull requests, so CI tests them. Open: branch protection so `main` only accepts green builds.
+
 ## Topics to study
 
 **Telegram**
