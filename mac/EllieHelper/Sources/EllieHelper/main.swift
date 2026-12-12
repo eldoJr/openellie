@@ -2,10 +2,12 @@
 //
 //   Ellie Helper <command> <json>
 //
-// Commands: access, calendars, events, create-event, delete-event, contacts.
+// Commands: access, calendars, events, create-event, delete-event, contacts,
+// mail-list, mail-read, mail-send.
 // Output (stdout): {"ok": true, "result": ...} or {"ok": false, "error": "...", "code": "..."}.
 // It reads calendars and contacts, and adds or deletes one event when the owner approved
-// it. It never edits events or contacts, has no network code, and keeps nothing between runs.
+// it, and sends one email the owner approved (through the Mail app). It never edits events
+// or contacts, never deletes mail, has no network code of its own, and keeps nothing between runs.
 
 import Contacts
 import EventKit
@@ -219,6 +221,143 @@ func run(_ command: String, _ args: [String: Any]) async throws -> Any {
             return info
         }
 
+    case "mail-list", "mail-read", "mail-send":
+        return try mail(command, args)
+
+    default:
+        throw Failure(code: "bad_input", message: "Unknown command \(command).")
+    }
+}
+
+
+// ----- Mail (through the Mail app, which holds the Google account) -----
+// The scripts are fixed text; every value is passed as an argument (`on run argv`).
+// osascript runs as this helper's child, so macOS asks "Ellie Helper wants to control Mail".
+
+let fieldSep = "\u{1F}"
+let recordSep = "\u{1E}"
+
+func osascript(_ lines: [String], _ args: [String]) throws -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    process.arguments = lines.flatMap { ["-e", $0] } + args
+    let out = Pipe()
+    let err = Pipe()
+    process.standardOutput = out
+    process.standardError = err
+    try process.run()
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    let errData = err.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let errText = String(decoding: errData, as: UTF8.self)
+    if process.terminationStatus != 0 {
+        if errText.contains("-1743") {
+            throw Failure(
+                code: "denied",
+                message: "macOS has not allowed Ellie Helper to control Mail. System Settings > Privacy & Security > Automation > Ellie Helper: turn on Mail.")
+        }
+        throw Failure(code: "failed", message: "Mail did not answer: \(errText.split(separator: "\n").last ?? "unknown error")")
+    }
+    return String(decoding: data, as: UTF8.self)
+}
+
+let listScript = [
+    "on run argv",
+    "set cutoff to (current date) - ((item 1 of argv) as integer) * days",
+    "set onlyUnread to (item 2 of argv) is \"true\"",
+    "set maxCount to (item 3 of argv) as integer",
+    "set fs to character id 31",
+    "set rs to character id 30",
+    "set out to \"\"",
+    "set n to 0",
+    "tell application \"Mail\"",
+    "set msgs to (messages of inbox whose date received > cutoff)",
+    "repeat with m in msgs",
+    "if n ≥ maxCount then exit repeat",
+    "if (not onlyUnread) or (read status of m is false) then",
+    "set out to out & (id of m) & fs & ((date received of m) as «class isot» as string) & fs & (sender of m) & fs & (subject of m) & fs & (read status of m) & rs",
+    "set n to n + 1",
+    "end if",
+    "end repeat",
+    "end tell",
+    "return out",
+    "end run",
+]
+
+let readScript = [
+    "on run argv",
+    "set fs to character id 31",
+    "tell application \"Mail\"",
+    "set m to first message of inbox whose id is ((item 1 of argv) as integer)",
+    "set toList to \"\"",
+    "repeat with r in (to recipients of m)",
+    "set toList to toList & (address of r) & \", \"",
+    "end repeat",
+    "return (sender of m) & fs & toList & fs & (subject of m) & fs & ((date received of m) as «class isot» as string) & fs & (content of m)",
+    "end tell",
+    "end run",
+]
+
+let sendScript = [
+    "on run argv",
+    "tell application \"Mail\"",
+    "set m to make new outgoing message with properties {subject:(item 1 of argv), content:(item 2 of argv), visible:false}",
+    "tell m",
+    "repeat with a in (paragraphs of (item 3 of argv))",
+    "if (a as string) is not \"\" then make new to recipient at end of to recipients with properties {address:(a as string)}",
+    "end repeat",
+    "repeat with a in (paragraphs of (item 4 of argv))",
+    "if (a as string) is not \"\" then make new cc recipient at end of cc recipients with properties {address:(a as string)}",
+    "end repeat",
+    "end tell",
+    "send m",
+    "end tell",
+    "return \"sent\"",
+    "end run",
+]
+
+func addresses(_ value: Any?, _ name: String, required: Bool) throws -> [String] {
+    let list = (value as? [String]) ?? []
+    let pattern = #/^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/#
+    for a in list where (try? pattern.wholeMatch(in: a)) == nil {
+        throw Failure(code: "bad_input", message: "\(a) is not a plain email address.")
+    }
+    if required && list.isEmpty { throw Failure(code: "bad_input", message: "Give at least one \(name) address.") }
+    if list.count > 10 { throw Failure(code: "bad_input", message: "At most 10 \(name) addresses.") }
+    return list
+}
+
+func mail(_ command: String, _ args: [String: Any]) throws -> Any {
+    switch command {
+    case "mail-list":
+        let days = min(max(args["days"] as? Int ?? 3, 1), 30)
+        let limit = min(max(args["limit"] as? Int ?? 20, 1), 50)
+        let unread = (args["unread_only"] as? Bool ?? false) ? "true" : "false"
+        let raw = try osascript(listScript, [String(days), unread, String(limit)])
+        return raw.components(separatedBy: recordSep).compactMap { record -> [String: Any]? in
+            let f = record.components(separatedBy: fieldSep)
+            guard f.count == 5 else { return nil }
+            return ["id": f[0], "date": f[1], "from": f[2], "subject": f[3], "read": f[4] == "true"]
+        }
+    case "mail-read":
+        guard let id = args["id"] as? String, Int(id) != nil else {
+            throw Failure(code: "bad_input", message: "Give the message id from the list.")
+        }
+        let f = try osascript(readScript, [id]).components(separatedBy: fieldSep)
+        guard f.count >= 5 else { throw Failure(code: "not_found", message: "That message was not found in the inbox.") }
+        return [
+            "from": f[0], "to": f[1].trimmingCharacters(in: CharacterSet(charactersIn: ", ")),
+            "subject": f[2], "date": f[3],
+            "body": String(f[4...].joined(separator: fieldSep).prefix(20_000)),
+        ]
+    case "mail-send":
+        guard let subject = text(args["subject"], max: 300), let body = args["body"] as? String else {
+            throw Failure(code: "bad_input", message: "An email needs a subject and a body.")
+        }
+        let to = try addresses(args["to"], "To", required: true)
+        let cc = try addresses(args["cc"], "Cc", required: false)
+        _ = try osascript(sendScript, [subject, String(body.prefix(10_000)), to.joined(separator: "\n"), cc.joined(separator: "\n")])
+        return ["to": to, "cc": cc, "subject": subject]
     default:
         throw Failure(code: "bad_input", message: "Unknown command \(command).")
     }

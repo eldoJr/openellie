@@ -32,6 +32,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSUIElement</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key>
   <string>Ellie reads your calendars to answer questions about your schedule, and adds events only after you approve them.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Ellie reads your email in the Mail app when you ask, and sends an email only after you approve its exact text.</string>
   <key>NSContactsUsageDescription</key>
   <string>Ellie looks up people in your contacts when you ask, for example to find an email address.</string>
 </dict>

@@ -1,4 +1,4 @@
-"""Calendar and contacts, read from macOS (which syncs your Google account).
+"""Calendar, contacts and email, through macOS (which syncs your Google account).
 
 Ellie never holds a Google password or token. macOS keeps the account in System Settings
 > Internet Accounts, and "Ellie Helper.app" (mac/EllieHelper, built by
@@ -8,14 +8,16 @@ frameworks, with macOS's own permission prompts naming "Ellie Helper".
 The helper runs as its own app through `open -W`, so macOS attributes the permission to
 it, not to Python. It answers with JSON in a private temporary file.
 
-Approvals: reading never asks, but event and contact details count as outside content
-(invites and shared contacts come from other people). Adding an event always asks.
+Approvals: reading never asks, but events, contacts and email count as outside content
+(they are written by other people). Adding or deleting an event and sending an email
+always ask; sending counts as network, so keys and tokens are blocked from the body.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 import shutil
 from dataclasses import dataclass
@@ -30,6 +32,8 @@ HELPER_NAME = "Ellie Helper.app"
 TIMEOUT_S = 120
 MAX_DAYS = 62
 MAX_OUTPUT_BYTES = 2_000_000
+MAX_MAIL_CHARS = 2500
+EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
 @dataclass
@@ -69,8 +73,16 @@ class PimHelper:
                     "The calendar helper did not answer. macOS may be showing a permission "
                     "prompt for Ellie Helper on the Mac: allow it, then ask me again."
                 ) from None
+            # `open -W` can lose track of a helper that exits very fast, or return early, so
+            # wait for the helper's complete answer: one JSON line ending in a newline.
             out = box / "out"
-            raw = out.read_bytes()[:MAX_OUTPUT_BYTES] if out.exists() else b""
+            raw = b""
+            deadline = asyncio.get_running_loop().time() + TIMEOUT_S
+            while asyncio.get_running_loop().time() < deadline:
+                raw = out.read_bytes()[:MAX_OUTPUT_BYTES] if out.exists() else b""
+                if raw.endswith(b"\n"):
+                    break
+                await asyncio.sleep(0.1)
         finally:
             shutil.rmtree(box, ignore_errors=True)
         try:
@@ -260,7 +272,78 @@ def make_pim_tools(helper: PimHelper) -> list[Tool]:
             lines.append(line)
         return ToolResult("\n".join(lines), untrusted=True, audit={"results": len(people)})
 
+    # ----- email (through the Mail app) -----
+
+    async def mail_list(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        messages = await helper.call(
+            "mail-list",
+            {
+                "days": args.get("days", 3),
+                "unread_only": bool(args.get("unread_only")),
+                "limit": args.get("limit", 20),
+            },
+        )
+        messages = sorted(messages, key=lambda m: m.get("date", ""), reverse=True)
+        query = " ".join(str(args.get("query", "")).lower().split())
+        if query:
+            messages = [
+                m
+                for m in messages
+                if query in (m.get("subject", "") + " " + m.get("from", "")).lower()
+            ]
+        if not messages:
+            return ToolResult("No matching messages in the inbox.", audit={"messages": 0})
+        lines = [
+            f"- {m['date'].replace('T', ' ')[:16]} · {m['from']} · {m['subject'] or '(no subject)'}"
+            + ("" if m.get("read") else " · unread")
+            + f"\n  id: {m['id']}"
+            for m in messages
+        ]
+        # Senders, subjects and bodies are written by other people.
+        return ToolResult("\n".join(lines), untrusted=True, audit={"messages": len(messages)})
+
+    async def mail_read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        m = await helper.call("mail-read", {"id": args["id"]})
+        body = m.get("body", "")
+        limit = ctx.settings.max_tool_result_chars
+        cut = "\n[Cut off here.]" if len(body) > limit else ""
+        text = (
+            f"From: {m.get('from')}\nTo: {m.get('to')}\nDate: {m.get('date', '').replace('T', ' ')}\n"
+            f"Subject: {m.get('subject')}\n\n{body[:limit]}{cut}"
+        )
+        return ToolResult(text, untrusted=True, audit={"bytes": len(body)})
+
+    def mail_detail(args: dict[str, Any]) -> str:
+        lines = [f"To: {', '.join(args.get('to', []))}"]
+        if args.get("cc"):
+            lines.append(f"Cc: {', '.join(args['cc'])}")
+        lines += [f"Subject: {args.get('subject', '')}", "", str(args.get("body", ""))]
+        return "\n".join(lines)
+
+    def check_mail(args: dict[str, Any]) -> None:
+        for address in [*args.get("to", []), *args.get("cc", [])]:
+            if not EMAIL.fullmatch(address):
+                raise ToolError(f"{address!r} is not a plain email address.")
+
+    async def mail_send(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        check_mail(args)
+        sent = await helper.call(
+            "mail-send",
+            {
+                "to": args["to"],
+                "cc": args.get("cc", []),
+                "subject": args["subject"],
+                "body": args["body"],
+            },
+        )
+        everyone = [*sent.get("to", []), *sent.get("cc", [])]
+        return ToolResult(
+            f"Sent {sent.get('subject')!r} to {', '.join(everyone)}.",
+            audit={"recipients": len(everyone)},
+        )
+
     day = {"type": "string", "minLength": 3, "maxLength": 40}
+    address = {"type": "string", "minLength": 3, "maxLength": 254}
     return [
         Tool(
             name="calendar_list",
@@ -345,6 +428,70 @@ def make_pim_tools(helper: PimHelper) -> list[Tool]:
             check=lambda a: (
                 parse_moment(a.get("start"), "start", now=datetime.now().astimezone()) and None
             ),
+            timeout_s=TIMEOUT_S + 10,
+        ),
+        Tool(
+            name="mail_list",
+            description=(
+                "List recent messages in Eldo's inbox (the Mail app: Gmail and other accounts). "
+                "days back (default 3, max 30), unread_only, query filters sender or subject. "
+                "Each message has an id for mail_read."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "minimum": 1, "maximum": 30},
+                    "unread_only": {"type": "boolean"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "query": {"type": "string", "maxLength": 100},
+                },
+            },
+            permission=Permission.READ,
+            confirm=Confirm.NEVER,
+            handler=mail_list,
+            describe=lambda a: "List email",
+            timeout_s=TIMEOUT_S + 10,
+        ),
+        Tool(
+            name="mail_read",
+            description="Read one email from the inbox by its id from mail_list.",
+            parameters={
+                "type": "object",
+                "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 20}},
+                "required": ["id"],
+            },
+            permission=Permission.READ,
+            confirm=Confirm.NEVER,
+            handler=mail_read,
+            describe=lambda a: "Read an email",
+            timeout_s=TIMEOUT_S + 10,
+        ),
+        Tool(
+            name="mail_send",
+            description=(
+                "Send an email from Eldo's default Mail account. Plain text. Up to 10 To and 10 "
+                "Cc addresses. Use contacts_search to find an address; never guess one."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "to": {"type": "array", "items": address, "minItems": 1, "maxItems": 10},
+                    "cc": {"type": "array", "items": address, "maxItems": 10},
+                    "subject": {"type": "string", "minLength": 1, "maxLength": 300},
+                    # Small enough that the whole email fits in the approval message.
+                    "body": {"type": "string", "minLength": 1, "maxLength": MAX_MAIL_CHARS},
+                },
+                "required": ["to", "subject", "body"],
+            },
+            # Network: sending data out, so the credential block and note warnings apply.
+            permission=Permission.NETWORK,
+            confirm=Confirm.ALWAYS,
+            handler=mail_send,
+            describe=lambda a: (
+                f"Send this email to {', '.join([*a.get('to', []), *a.get('cc', [])])}"
+            ),
+            detail=mail_detail,
+            check=check_mail,
             timeout_s=TIMEOUT_S + 10,
         ),
         Tool(

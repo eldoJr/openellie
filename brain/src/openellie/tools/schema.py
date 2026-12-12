@@ -1,8 +1,8 @@
 """Small JSON-schema checker for tool arguments.
 
 The model writes tool arguments as text, so they are untrusted input. Supported: an object
-with typed properties (string, integer, number, boolean), `required`, `enum`, string length
-and numeric range limits. Unknown properties are rejected.
+with typed properties (string, integer, number, boolean, and arrays of those), `required`,
+`enum`, string length, numeric range and array size limits. Unknown properties are rejected.
 """
 
 from __future__ import annotations
@@ -46,6 +46,18 @@ def _check(name: str, spec: dict[str, Any], value: Any) -> None:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise ToolError(f"Argument {name!r} must be a number.")
         _check_range(name, spec, value)
+    elif kind == "array":
+        if not isinstance(value, list):
+            raise ToolError(f"Argument {name!r} must be a list.")
+        if len(value) > spec.get("maxItems", 20):
+            raise ToolError(f"Argument {name!r} has too many items.")
+        if len(value) < spec.get("minItems", 0):
+            raise ToolError(f"Argument {name!r} needs at least {spec['minItems']} item(s).")
+        item = spec.get("items", {})
+        if item.get("type") == "array":
+            raise ToolError(f"Argument {name!r} has an unsupported type.")
+        for index, element in enumerate(value):
+            _check(f"{name}[{index}]", item, element)
     elif kind == "boolean":
         if not isinstance(value, bool):
             raise ToolError(f"Argument {name!r} must be true or false.")

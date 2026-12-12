@@ -314,3 +314,23 @@ def test_write_approval_text_shows_what_will_happen(tmp_path):
     assert (
         "Append" in text and "a.txt" in text and "11 characters" in text and "hello world" in text
     )
+
+
+def test_array_arguments_are_checked_item_by_item():
+    from openellie.tools.schema import validate_args
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "to": {
+                "type": "array",
+                "items": {"type": "string", "maxLength": 5},
+                "minItems": 1,
+                "maxItems": 2,
+            }
+        },
+    }
+    assert validate_args(schema, {"to": ["a", "b"]}) == {"to": ["a", "b"]}
+    for bad in ({"to": "a"}, {"to": []}, {"to": ["a", "b", "c"]}, {"to": ["toolong"]}, {"to": [1]}):
+        with pytest.raises(ToolError):
+            validate_args(schema, bad)

@@ -1,4 +1,7 @@
 import {
+  lucideMail,
+  lucideMailOpen,
+  lucideSend,
   lucideCalendarX,
   lucideCalendarDays,
   lucideCalendarPlus,
@@ -31,6 +34,9 @@ import {
 
 /** Icons for every tool, registered once with provideIcons(). */
 export const TOOL_ICONS = {
+  lucideMail,
+  lucideMailOpen,
+  lucideSend,
   lucideCalendarX,
   lucideCalendarDays,
   lucideCalendarPlus,
@@ -104,6 +110,9 @@ const TOOLS: Record<string, ToolInfo> = {
     done: 'Deleted an event',
     icon: 'lucideCalendarX',
   },
+  mail_list: { running: 'Checking email', done: 'Checked email', icon: 'lucideMail' },
+  mail_read: { running: 'Reading an email', done: 'Read an email', icon: 'lucideMailOpen' },
+  mail_send: { running: 'Sending an email', done: 'Sent an email', icon: 'lucideSend' },
   contacts_search: {
     running: 'Looking up contacts',
     done: 'Looked up contacts',

@@ -47,7 +47,7 @@
 | **Chat anywhere** | A Telegram bot, a web UI on your Mac, and a native iPhone app over Tailscale. The web UI and the phone share one conversation. |
 | **Tools** | Web search with your own [SearXNG](https://github.com/searxng/searxng), reading web pages, a private workspace folder, reminders, notes, exact arithmetic, and Python in a macOS sandbox with no network and no access to your files. |
 | **Mac control** | Open, quit and arrange apps and windows; find, read, move, copy and trash files in Desktop, Documents and Downloads; volume, dark mode, screen lock and status. Every change to files asks first; there is no shell. |
-| **Calendar and contacts** | Your Google calendar and contacts through macOS: today's schedule, finding a free slot, an email address. Adding an event asks first. Ellie never holds your Google password |
+| **Calendar, contacts and email** | Your Google calendar, contacts and Gmail through macOS: today's schedule, adding or removing events, an address, your inbox, and sending email. Every change and every email asks first. Ellie never holds your Google password |
 | **Approvals** | The exact action, in full, with Approve and Cancel: buttons in Telegram, cards in the web UI, Face ID on the iPhone. Requests expire after two minutes. |
 | **Memory** | Recent history, notes you save, and full-text search over older conversations, so "am I allergic to anything?" finds what you said last week. All local, in SQLite. |
 | **Files and voice** | PDFs and text files, Telegram voice notes (transcribed by NVIDIA) with spoken replies from your Mac, and on-device dictation in the iPhone app. |
@@ -124,7 +124,7 @@ cargo install --path cli --locked
 openellie onboard
 ```
 
-Then open **http://127.0.0.1:8787** and sign in with the local token (`pbcopy < ~/.openellie/api_token` copies it without showing it). For web search, run `scripts/searxng.sh install` once. For calendar and contacts, add your Google account in System Settings > Internet Accounts and run `scripts/build-helper.sh` once. For the iPhone app, follow [ios/README.md](ios/README.md).
+Then open **http://127.0.0.1:8787** and sign in with the local token (`pbcopy < ~/.openellie/api_token` copies it without showing it). For web search, run `scripts/searxng.sh install` once. For calendar and contacts, add your Google account (with Mail) in System Settings > Internet Accounts and run `scripts/build-helper.sh` once. For the iPhone app, follow [ios/README.md](ios/README.md).
 
 ## Commands
 
