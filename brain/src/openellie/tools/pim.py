@@ -1,4 +1,5 @@
-"""Calendar, contacts and email, through macOS (which syncs your Google account).
+"""Calendar, contacts, email and Apple Notes, through macOS (which syncs your Google
+account).
 
 Ellie never holds a Google password or token. macOS keeps the account in System Settings
 > Internet Accounts, and "Ellie Helper.app" (mac/EllieHelper, built by
@@ -342,6 +343,64 @@ def make_pim_tools(helper: PimHelper) -> list[Tool]:
             audit={"recipients": len(everyone)},
         )
 
+    # ----- Apple Notes -----
+
+    async def notes_search(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        found = await helper.call("notes-search", {"query": args.get("query", "")})
+        found = sorted(found, key=lambda n: n.get("modified", ""), reverse=True)[
+            : args.get("limit", 20)
+        ]
+        if not found:
+            return ToolResult("No Apple Notes match.", audit={"notes": 0})
+        lines = [
+            f"- {n['title'] or '(untitled)'} · {n['folder']} · edited {n['modified'].replace('T', ' ')[:16]}"
+            f"\n  id: {n['id']}"
+            for n in found
+        ]
+        return ToolResult("\n".join(lines), untrusted=True, audit={"notes": len(found)})
+
+    async def notes_read(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        note = await helper.call("notes-read", {"id": args["id"]})
+        body = note.get("text", "")
+        limit = ctx.settings.max_tool_result_chars
+        cut = "\n[Cut off here.]" if len(body) > limit else ""
+        return ToolResult(
+            f"{note.get('title')} ({note.get('folder')})\n\n{body[:limit]}{cut}",
+            untrusted=True,  # notes often hold text pasted from the web
+            audit={"bytes": len(body)},
+        )
+
+    def one_line_field(args: dict[str, Any], key: str) -> None:
+        if "\n" in str(args.get(key, "")) or "\r" in str(args.get(key, "")):
+            raise ToolError(f"The {key} must be one line.")
+
+    def check_note(args: dict[str, Any]) -> None:
+        one_line_field(args, "title")
+        one_line_field(args, "folder")
+
+    async def notes_create(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        check_note(args)
+        made = await helper.call(
+            "notes-create",
+            {
+                "title": args["title"],
+                "body": args.get("body", ""),
+                "folder": args.get("folder", ""),
+            },
+        )
+        return ToolResult(
+            f"Created the note {args['title']!r} in {made.get('folder') or 'Notes'}.\n  id: {made.get('id')}",
+            audit={},
+        )
+
+    async def notes_append(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        one_line_field(args, "title")
+        # The helper adds only if the note's title still matches what was approved.
+        await helper.call(
+            "notes-append", {"id": args["id"], "title": args["title"], "text": args["text"]}
+        )
+        return ToolResult(f"Added to the note {args['title']!r}.", audit={})
+
     day = {"type": "string", "minLength": 3, "maxLength": 40}
     address = {"type": "string", "minLength": 3, "maxLength": 254}
     return [
@@ -492,6 +551,87 @@ def make_pim_tools(helper: PimHelper) -> list[Tool]:
             ),
             detail=mail_detail,
             check=check_mail,
+            timeout_s=TIMEOUT_S + 10,
+        ),
+        Tool(
+            name="apple_notes_search",
+            description=(
+                "Search Eldo's Apple Notes by words in the title or text (empty query: the most "
+                "recent). Each note has an id for apple_notes_read and apple_notes_append. "
+                "These are his Notes app notes, not Ellie's own saved notes."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "maxLength": 100},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                },
+            },
+            permission=Permission.READ,
+            confirm=Confirm.NEVER,
+            handler=notes_search,
+            describe=lambda a: "Search Apple Notes",
+            timeout_s=TIMEOUT_S + 10,
+        ),
+        Tool(
+            name="apple_notes_read",
+            description="Read one Apple Note in full by its id from apple_notes_search.",
+            parameters={
+                "type": "object",
+                "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 300}},
+                "required": ["id"],
+            },
+            permission=Permission.READ,
+            confirm=Confirm.NEVER,
+            handler=notes_read,
+            describe=lambda a: "Read an Apple Note",
+            timeout_s=TIMEOUT_S + 10,
+        ),
+        Tool(
+            name="apple_notes_create",
+            description="Create a new Apple Note with a title and plain-text body, optionally in a folder.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "body": {"type": "string", "maxLength": MAX_MAIL_CHARS},
+                    "folder": {"type": "string", "maxLength": 100},
+                },
+                "required": ["title"],
+            },
+            permission=Permission.WRITE,
+            confirm=Confirm.ALWAYS,
+            handler=notes_create,
+            describe=lambda a: (
+                f"Create the Apple Note {a.get('title', '')!r}"
+                + (f" in the folder {a['folder']!r}" if a.get("folder") else "")
+                + " with:"
+            ),
+            detail=lambda a: str(a.get("body", "")),
+            check=check_note,
+            timeout_s=TIMEOUT_S + 10,
+        ),
+        Tool(
+            name="apple_notes_append",
+            description=(
+                "Add plain text to the end of an existing Apple Note. Pass its id and its exact "
+                "title as listed by apple_notes_search."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "minLength": 1, "maxLength": 300},
+                    "title": {"type": "string", "maxLength": 200},
+                    "text": {"type": "string", "minLength": 1, "maxLength": MAX_MAIL_CHARS},
+                },
+                "required": ["id", "title", "text"],
+            },
+            permission=Permission.WRITE,
+            confirm=Confirm.ALWAYS,
+            handler=notes_append,
+            describe=lambda a: f"Add to the Apple Note {a.get('title', '')!r}:",
+            detail=lambda a: str(a.get("text", "")),
+            check=lambda a: one_line_field(a, "title"),
             timeout_s=TIMEOUT_S + 10,
         ),
         Tool(

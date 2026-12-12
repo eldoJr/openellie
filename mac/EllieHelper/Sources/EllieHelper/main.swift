@@ -3,11 +3,11 @@
 //   Ellie Helper <command> <json>
 //
 // Commands: access, calendars, events, create-event, delete-event, contacts,
-// mail-list, mail-read, mail-send.
+// mail-list, mail-read, mail-send, notes-search, notes-read, notes-create, notes-append.
 // Output (stdout): {"ok": true, "result": ...} or {"ok": false, "error": "...", "code": "..."}.
 // It reads calendars and contacts, and adds or deletes one event when the owner approved
-// it, and sends one email the owner approved (through the Mail app). It never edits events
-// or contacts, never deletes mail, has no network code of its own, and keeps nothing between runs.
+// it, sends one email the owner approved (through the Mail app), and creates or adds to an
+// Apple Note the owner approved. It never edits events or contacts, never deletes mail or notes, has no network code of its own, and keeps nothing between runs.
 
 import Contacts
 import EventKit
@@ -224,6 +224,9 @@ func run(_ command: String, _ args: [String: Any]) async throws -> Any {
     case "mail-list", "mail-read", "mail-send":
         return try mail(command, args)
 
+    case "notes-search", "notes-read", "notes-create", "notes-append":
+        return try appleNotes(command, args)
+
     default:
         throw Failure(code: "bad_input", message: "Unknown command \(command).")
     }
@@ -252,9 +255,10 @@ func osascript(_ lines: [String], _ args: [String]) throws -> String {
     let errText = String(decoding: errData, as: UTF8.self)
     if process.terminationStatus != 0 {
         if errText.contains("-1743") {
+            let app = lines.contains { $0.contains("\"Notes\"") } ? "Notes" : "Mail"
             throw Failure(
                 code: "denied",
-                message: "macOS has not allowed Ellie Helper to control Mail. System Settings > Privacy & Security > Automation > Ellie Helper: turn on Mail.")
+                message: "macOS has not allowed Ellie Helper to control \(app). System Settings > Privacy & Security > Automation > Ellie Helper: turn on \(app).")
         }
         throw Failure(code: "failed", message: "Mail did not answer: \(errText.split(separator: "\n").last ?? "unknown error")")
     }
@@ -358,6 +362,128 @@ func mail(_ command: String, _ args: [String: Any]) throws -> Any {
         let cc = try addresses(args["cc"], "Cc", required: false)
         _ = try osascript(sendScript, [subject, String(body.prefix(10_000)), to.joined(separator: "\n"), cc.joined(separator: "\n")])
         return ["to": to, "cc": cc, "subject": subject]
+    default:
+        throw Failure(code: "bad_input", message: "Unknown command \(command).")
+    }
+}
+
+
+// ----- Apple Notes (through the Notes app) -----
+
+let notesSearchScript = [
+    "on run argv",
+    "set q to item 1 of argv",
+    "set fs to character id 31",
+    "set rs to character id 30",
+    "set out to \"\"",
+    "tell application \"Notes\"",
+    "if q is \"\" then",
+    "set found to notes",
+    "else",
+    "set found to (notes whose name contains q) & (notes whose plaintext contains q)",
+    "end if",
+    "repeat with nt in found",
+    "set out to out & (id of nt) & fs & (name of nt) & fs & ((modification date of nt) as «class isot» as string) & fs & (name of container of nt) & rs",
+    "end repeat",
+    "end tell",
+    "return out",
+    "end run",
+]
+
+let notesReadScript = [
+    "on run argv",
+    "set fs to character id 31",
+    "tell application \"Notes\"",
+    "set nt to note id (item 1 of argv)",
+    "if password protected of nt then return \"locked\"",
+    "return (name of nt) & fs & ((modification date of nt) as «class isot» as string) & fs & (name of container of nt) & fs & (plaintext of nt)",
+    "end tell",
+    "end run",
+]
+
+let notesCreateScript = [
+    "on run argv",
+    "tell application \"Notes\"",
+    "if (item 2 of argv) is \"\" then",
+    "set nt to make new note with properties {body:(item 1 of argv)}",
+    "else",
+    "set nt to make new note at folder (item 2 of argv) with properties {body:(item 1 of argv)}",
+    "end if",
+    "return (id of nt) & (character id 31) & (name of container of nt)",
+    "end tell",
+    "end run",
+]
+
+let notesAppendScript = [
+    "on run argv",
+    "tell application \"Notes\"",
+    "set nt to note id (item 1 of argv)",
+    "if password protected of nt then return \"locked\"",
+    "if (name of nt) is not (item 2 of argv) then return \"mismatch\"",
+    "set body of nt to (body of nt) & (item 3 of argv)",
+    "return \"ok\"",
+    "end tell",
+    "end run",
+]
+
+/// Plain text as Notes HTML: escaped, one <div> per line.
+func notesHTML(_ text: String) -> String {
+    text.components(separatedBy: "\n").map { line -> String in
+        let escaped = line
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return "<div>\(escaped.isEmpty ? "<br>" : escaped)</div>"
+    }.joined()
+}
+
+func noteID(_ value: Any?) throws -> String {
+    guard let id = value as? String, id.hasPrefix("x-coredata://"), id.count < 300,
+        !id.contains("\n")
+    else { throw Failure(code: "bad_input", message: "Give the note id from the search.") }
+    return id
+}
+
+func appleNotes(_ command: String, _ args: [String: Any]) throws -> Any {
+    switch command {
+    case "notes-search":
+        let query = text(args["query"], max: 100) ?? ""
+        let raw = try osascript(notesSearchScript, [query])
+        var seen = Set<String>()
+        return raw.components(separatedBy: recordSep).compactMap { record -> [String: Any]? in
+            let f = record.components(separatedBy: fieldSep)
+            guard f.count == 4, !seen.contains(f[0]), f[3] != "Recently Deleted" else { return nil }
+            seen.insert(f[0])
+            return ["id": f[0], "title": f[1], "modified": f[2], "folder": f[3]]
+        }
+    case "notes-read":
+        let out = try osascript(notesReadScript, [try noteID(args["id"])])
+        if out.trimmingCharacters(in: .whitespacesAndNewlines) == "locked" {
+            throw Failure(code: "locked", message: "That note is locked with a password, so I cannot read it.")
+        }
+        let f = out.components(separatedBy: fieldSep)
+        guard f.count >= 4 else { throw Failure(code: "not_found", message: "That note was not found.") }
+        return ["title": f[0], "modified": f[1], "folder": f[2], "text": String(f[3...].joined(separator: fieldSep).prefix(20_000))]
+    case "notes-create":
+        guard let title = text(args["title"], max: 200) else {
+            throw Failure(code: "bad_input", message: "A note needs a title.")
+        }
+        let body = (args["body"] as? String) ?? ""
+        let folder = text(args["folder"], max: 100) ?? ""
+        let html = "<div><b>\(notesHTML(title).dropFirst(5).dropLast(6))</b></div>" + notesHTML(body)
+        let f = try osascript(notesCreateScript, [html, folder]).components(separatedBy: fieldSep)
+        return ["id": f[0].trimmingCharacters(in: .whitespacesAndNewlines), "folder": f.count > 1 ? f[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""]
+    case "notes-append":
+        guard let title = args["title"] as? String, let addition = args["text"] as? String, !addition.isEmpty else {
+            throw Failure(code: "bad_input", message: "Adding to a note needs its title and the text to add.")
+        }
+        let out = try osascript(notesAppendScript, [try noteID(args["id"]), title, notesHTML(addition)])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if out == "locked" { throw Failure(code: "locked", message: "That note is locked with a password.") }
+        if out == "mismatch" {
+            throw Failure(code: "mismatch", message: "That note's title has changed, so nothing was added. Search again.")
+        }
+        return ["title": title]
     default:
         throw Failure(code: "bad_input", message: "Unknown command \(command).")
     }

@@ -1,4 +1,5 @@
 import {
+  lucideStickyNote,
   lucideMail,
   lucideMailOpen,
   lucideSend,
@@ -34,6 +35,7 @@ import {
 
 /** Icons for every tool, registered once with provideIcons(). */
 export const TOOL_ICONS = {
+  lucideStickyNote,
   lucideMail,
   lucideMailOpen,
   lucideSend,
@@ -113,6 +115,22 @@ const TOOLS: Record<string, ToolInfo> = {
   mail_list: { running: 'Checking email', done: 'Checked email', icon: 'lucideMail' },
   mail_read: { running: 'Reading an email', done: 'Read an email', icon: 'lucideMailOpen' },
   mail_send: { running: 'Sending an email', done: 'Sent an email', icon: 'lucideSend' },
+  apple_notes_search: {
+    running: 'Searching Notes',
+    done: 'Searched Notes',
+    icon: 'lucideStickyNote',
+  },
+  apple_notes_read: { running: 'Reading a note', done: 'Read a note', icon: 'lucideStickyNote' },
+  apple_notes_create: {
+    running: 'Creating a note',
+    done: 'Created a note',
+    icon: 'lucideStickyNote',
+  },
+  apple_notes_append: {
+    running: 'Adding to a note',
+    done: 'Added to a note',
+    icon: 'lucideStickyNote',
+  },
   contacts_search: {
     running: 'Looking up contacts',
     done: 'Looked up contacts',
