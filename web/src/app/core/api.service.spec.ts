@@ -136,6 +136,8 @@ describe('ApiService', () => {
           description: 'Write x',
           detail: 'body',
           tainted: true,
+          sources: [],
+          warnings: [],
           created: 1,
           expires_in: 120,
         },

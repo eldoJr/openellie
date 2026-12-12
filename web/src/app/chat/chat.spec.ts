@@ -40,6 +40,8 @@ const APPROVAL: Approval = {
   description: 'Write list.txt in the workspace',
   detail: '(5 characters, 1 lines)\n│ milk',
   tainted: true,
+  sources: ['a web page on evil.example'],
+  warnings: ['Text Ellie read looks like instructions to her (tells Ellie to use her tools).'],
   created: 1,
   expires_in: 120,
 };
@@ -179,6 +181,12 @@ describe('Chat', () => {
     expect(el.querySelector('[data-testid="approval-detail"]')?.textContent).toContain('│ milk');
     expect(el.querySelector('[data-testid="approval"] [role="note"]')?.textContent).toContain(
       'content from outside',
+    );
+    expect(el.querySelector('[data-testid="approval-sources"]')?.textContent).toContain(
+      'a web page on evil.example',
+    );
+    expect(el.querySelector('[data-testid="approval-warning"]')?.textContent).toContain(
+      'looks like instructions',
     );
     const approve = [
       ...el.querySelectorAll<HTMLButtonElement>('[data-testid="approval"] button'),

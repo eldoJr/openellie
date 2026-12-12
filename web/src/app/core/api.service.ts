@@ -45,6 +45,10 @@ export interface Approval {
   description: string;
   detail: string;
   tainted: boolean;
+  /** Where the outside content came from, e.g. "a web page on example.com". */
+  sources: string[];
+  /** Specific reasons for care, one sentence each. */
+  warnings: string[];
   created: number;
   expires_in: number;
 }
@@ -253,6 +257,13 @@ function parseObject(data: string): Record<string, unknown> | null {
   }
 }
 
+/** A list of strings from the brain, or empty: never anything else. */
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string').slice(0, 5)
+    : [];
+}
+
 const PHASES: readonly string[] = ['start', 'ok', 'error', 'declined'];
 const OUTCOMES: readonly string[] = ['approved', 'cancelled', 'expired'];
 
@@ -289,6 +300,8 @@ export function toChatEvent(kind: string, data: string): ChatEvent | null {
         description,
         detail: str('detail') ?? '',
         tainted: o['tainted'] === true,
+        sources: strings(o['sources']),
+        warnings: strings(o['warnings']),
         created: typeof o['created'] === 'number' ? o['created'] : Date.now() / 1000,
         expires_in: typeof o['expires_in'] === 'number' ? o['expires_in'] : 0,
       },

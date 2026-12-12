@@ -46,9 +46,26 @@ struct ApprovalCard: View {
                     .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityLabel("Full content of this action")
                 }
+                ForEach(Array(approval.warnings.enumerated()), id: \.offset) { _, warning in
+                    Label {
+                        Text(verbatim: warning)
+                    } icon: {
+                        Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.red)
+                    }
+                    .font(.caption)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
                 if approval.tainted {
                     Label {
-                        Text("This request involves content from outside: a web page, search result, file or an earlier answer based on one. Approve only if this is what you asked for.")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("This request involves content from outside: a web page, search result, file or an earlier answer based on one. Approve only if this is what you asked for.")
+                            if !approval.sources.isEmpty {
+                                Text(verbatim: "Read before this: \(approval.sources.joined(separator: ", ")).")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     }

@@ -44,6 +44,32 @@ import Testing
                         tainted: true, created: 1, expiresIn: 120)))
     }
 
+    @Test func readsWhereOutsideContentCameFromAndWarnings() throws {
+        let event = ChatEvent.decode(
+            kind: "approval",
+            data: #"{"id":"a","tool":"write_file","description":"Write x","tainted":true,"sources":["a web page on evil.example"],"warnings":["Text Ellie read looks like instructions to her."],"expires_in":120}"#
+        )
+        guard case .approval(let approval) = event else {
+            Issue.record("not an approval")
+            return
+        }
+        #expect(approval.sources == ["a web page on evil.example"])
+        #expect(approval.warnings == ["Text Ellie read looks like instructions to her."])
+        let old = ChatEvent.decode(kind: "approval", data: #"{"id":"a","tool":"x","description":"y"}"#)
+        guard case .approval(let plain) = old else {
+            Issue.record("older brain format refused")
+            return
+        }
+        #expect(plain.sources.isEmpty && plain.warnings.isEmpty && !plain.tainted)
+        let wrongType = ChatEvent.decode(
+            kind: "approval", data: #"{"id":"a","tool":"x","description":"y","warnings":"not a list"}"#)
+        guard case .approval(let tolerant) = wrongType else {
+            Issue.record("bad warnings field refused the whole approval")
+            return
+        }
+        #expect(tolerant.warnings.isEmpty)
+    }
+
     @Test func dropsMalformedEvents() {
         #expect(ChatEvent.decode(kind: "tool", data: #"{"name":"x","phase":"exploded"}"#) == nil)
         #expect(ChatEvent.decode(kind: "approval", data: "not json") == nil)

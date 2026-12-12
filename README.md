@@ -148,6 +148,7 @@ In Telegram: `/remember`, `/notes`, `/forget`, `/reset`, `/deep <question>`, `/c
 | **Who can talk to Ellie** | Telegram allow-list managed from the terminal. Strangers get no answer |
 | **Actions** | Deny by default. Side effects need your approval, shown in full. Reading outside content makes every later action in that request ask first |
 | **Code** | Python runs under a deny-all macOS Seatbelt profile: no network, no files outside a scratch folder, no other programs, time and memory limits. A self-test with real attacks runs at start-up |
+| **Prompt injection** | Hidden Unicode text is stripped from outside content, instruction-like text is flagged on the approval, each approval names what was read before it, and API keys or tokens are never sent to the internet, even with your OK |
 | **Untrusted files** | PDFs and audio are parsed in separate short-lived processes with no secrets and CPU limits. Their content is labelled as data, never instructions |
 | **Secrets** | NVIDIA key and bot token in the macOS Keychain. Never logged; the audit log has no message text |
 | **Supply chain** | Lockfiles with hashes for Python, Rust and npm. CI runs lint, tests and `pip-audit`, `npm audit` and `cargo audit` on every push and weekly. Actions pinned to commits |

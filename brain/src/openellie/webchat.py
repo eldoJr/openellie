@@ -154,6 +154,7 @@ class WebChat:
                     # Tainted from the start if recent history holds an answer written
                     # after reading outside content.
                     untrusted_input=carried,
+                    taint_source="an earlier answer that used outside content",
                     observe=lambda tool, phase: put(("tool", {"name": tool, "phase": phase})),
                 )
             else:

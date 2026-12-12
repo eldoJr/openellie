@@ -19,9 +19,10 @@ from typing import Any
 
 from .audit import AuditLog
 from .config import Settings
+from .injection import check_outbound, inspect, model_note
 from .nim import Message, TextDelta, ToolCall, ToolCalls
 from .router import ModelRouter
-from .tools import Confirm, ToolContext, ToolError, ToolRegistry, ToolResult
+from .tools import Confirm, Permission, ToolContext, ToolError, ToolRegistry, ToolResult
 from .tools.schema import validate_args
 
 log = logging.getLogger("openellie.agent")
@@ -144,6 +145,11 @@ class ConfirmRequest:
     description: str  # one plain sentence describing the exact action
     tainted: bool  # outside content was read earlier in this turn
     detail: str = ""  # the full text of what will run (code), shown under the description
+    # Where the outside content came from, e.g. "a web page on example.com".
+    sources: tuple[str, ...] = ()
+    # Specific reasons for care: instruction-like text in what was read, private data in
+    # an outgoing address. Each is one plain sentence.
+    warnings: tuple[str, ...] = ()
 
 
 Confirmer = Callable[[ConfirmRequest], Awaitable[bool]]
@@ -158,6 +164,22 @@ def format_result(name: str, text: str, untrusted: bool) -> str:
     safe = _RESULT_TAG.sub(lambda m: f"<\u200b{m.group(1)}tool_result", text)
     flag = ' untrusted="true"' if untrusted else ""
     return f'<tool_result name="{name}"{flag}>\n{safe}\n</tool_result>'
+
+
+MAX_SOURCES = 4
+
+
+def describe_source(tool: str, audit: dict) -> str:
+    """Where a tool's outside content came from, in plain words."""
+    host = audit.get("host")
+    if tool == "web_fetch" and host:
+        return f"a web page on {host}"
+    return {
+        "web_fetch": "a web page",
+        "web_search": "web search results",
+        "read_file": "a file in the workspace",
+        "search_memory": "an earlier conversation that used outside content",
+    }.get(tool, f"output of {tool}")
 
 
 def _phase(result: ToolResult) -> str:
@@ -191,18 +213,28 @@ class Agent:
         vision: bool = False,
         prefer_heavy: bool = False,
         untrusted_input: bool = False,
+        taint_source: str | None = None,
         observe: Observer | None = None,
     ) -> AgentRun:
         """`untrusted_input`: the request itself carries outside content (a file, a photo,
         a forwarded message), so it counts as tainted from the first tool call on."""
-        return AgentRun(
+        run = AgentRun(
             self, list(messages), ctx, confirm, vision, prefer_heavy, untrusted_input, observe
         )
+        if untrusted_input:
+            run.sources.append(taint_source or "outside content in this conversation")
+        return run
 
     # ----- running one tool call -----
 
     async def execute(
-        self, call: ToolCall, ctx: ToolContext, confirm: Confirmer, tainted: bool
+        self,
+        call: ToolCall,
+        ctx: ToolContext,
+        confirm: Confirmer,
+        tainted: bool,
+        sources: tuple[str, ...] = (),
+        signals: tuple[str, ...] = (),
     ) -> ToolResult:
         tool = self.registry.get(call.name)
         if tool is None:
@@ -221,13 +253,34 @@ class Agent:
             self.audit.record("tool_denied", tool=tool.name, reason="daily_limit")
             return ToolResult("Error: the daily limit for tool use is reached.")
 
+        warnings: list[str] = []
+        if tool.permission is Permission.NETWORK:
+            # A credential never leaves the Mac, whatever the user would approve.
+            refused, warnings = check_outbound(args, ctx.memory.notes(ctx.user_id))
+            if refused:
+                self.audit.record("tool_denied", tool=tool.name, reason="credential")
+                return ToolResult(f"Error: blocked, because {refused}. Do not try again.")
+        if signals:
+            warnings.insert(
+                0,
+                f"Text Ellie read looks like instructions to her ({'; '.join(signals)}). "
+                "This action may come from that text, not from you.",
+            )
         if tool.confirm is Confirm.ALWAYS or (tool.confirm is Confirm.WHEN_TAINTED and tainted):
             description = one_line(tool.describe(args))
             detail = format_block(tool.detail(args)) if tool.detail else ""
             if len(description) + len(detail) > APPROVAL_MAX_CHARS:
                 self.audit.record("tool_denied", tool=tool.name, reason="too_long_to_show")
                 return ToolResult(TOO_LONG)
-            approved = await self._ask(tool.name, description, detail, tainted, confirm)
+            request = ConfirmRequest(
+                tool.name,
+                description,
+                tainted,
+                detail,
+                sources=tuple(one_line(s)[:80] for s in sources[:MAX_SOURCES]) if tainted else (),
+                warnings=tuple(warnings[:3]),
+            )
+            approved = await self._ask(request, confirm)
             if not approved:
                 self.audit.record("tool_denied", tool=tool.name, reason="not_approved")
                 return ToolResult(DENIED)
@@ -253,11 +306,9 @@ class Agent:
             )
         return result
 
-    async def _ask(
-        self, name: str, description: str, detail: str, tainted: bool, confirm: Confirmer
-    ) -> bool:
+    async def _ask(self, request: ConfirmRequest, confirm: Confirmer) -> bool:
         try:
-            return await confirm(ConfirmRequest(name, description, tainted, detail))
+            return await confirm(request)
         except Exception as exc:  # noqa: BLE001 - if asking fails, the answer is no
             log.warning("confirmation failed: %s", type(exc).__name__)
             return False
@@ -293,6 +344,9 @@ class AgentRun:
         self.fell_back_from: str | None = None
         self.tool_calls = 0
         self.false_claims = 0  # replies dropped for claiming an action no tool performed
+        # Where outside content came from, and what looked like instructions in it.
+        self.sources: list[str] = []
+        self.signals: list[str] = []
         # True once a tool in this run returned outside content (not counting taint that
         # the request started with).
         self.read_untrusted = False
@@ -374,8 +428,17 @@ class AgentRun:
                     result = ToolResult("Error: too many tool calls in one request.")
                 else:
                     self._notify(call.name, "start")
-                    result = await agent.execute(call, self._ctx, self._confirm, tainted)
+                    result = await agent.execute(
+                        call,
+                        self._ctx,
+                        self._confirm,
+                        tainted,
+                        tuple(self.sources),
+                        tuple(self.signals),
+                    )
                     self._notify(call.name, _phase(result))
+                    if result.untrusted:
+                        result = self._screen(call.name, result)
                 tainted = tainted or result.untrusted
                 self.read_untrusted = self.read_untrusted or result.untrusted
                 self._messages.append(
@@ -385,6 +448,21 @@ class AgentRun:
                         tool_call_id=call.id,
                     )
                 )
+
+    def _screen(self, tool: str, result: ToolResult) -> ToolResult:
+        """Clean outside content and note what it was, before the model reads it."""
+        text, found = inspect(result.text)
+        label = describe_source(tool, result.audit)
+        if label not in self.sources:
+            self.sources.append(label)
+        if found:
+            new = [f for f in found if f not in self.signals]
+            self.signals.extend(new)
+            self._agent.audit.record(
+                "injection_suspected", tool=tool, signals=",".join(found)[:200]
+            )
+            text = model_note(found) + text
+        return ToolResult(text, result.untrusted, result.audit)
 
     def _notify(self, tool: str, phase: str) -> None:
         if self._observe is None:

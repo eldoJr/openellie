@@ -10,13 +10,21 @@ public struct Approval: Codable, Sendable, Identifiable, Equatable, Hashable {
     public let detail: String
     /// Outside content (a web page, file, earlier answer based on one) was involved.
     public let tainted: Bool
+    /// Where the outside content came from, e.g. "a web page on example.com".
+    public let sources: [String]
+    /// Specific reasons for care, one sentence each (instruction-like text, private data
+    /// in an outgoing address).
+    public let warnings: [String]
     public let created: Double
     public let expiresIn: Double
 
     public init(
         id: String, tool: String, description: String, detail: String = "",
-        tainted: Bool = false, created: Double = 0, expiresIn: Double = 120
+        tainted: Bool = false, sources: [String] = [], warnings: [String] = [],
+        created: Double = 0, expiresIn: Double = 120
     ) {
+        self.sources = sources
+        self.warnings = warnings
         self.id = id
         self.tool = tool
         self.description = description
@@ -27,8 +35,22 @@ public struct Approval: Codable, Sendable, Identifiable, Equatable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, tool, description, detail, tainted, created
+        case id, tool, description, detail, tainted, created, sources, warnings
         case expiresIn = "expires_in"
+    }
+
+    /// Older brains send no sources or warnings, so both are optional on the wire.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        tool = try c.decode(String.self, forKey: .tool)
+        description = try c.decode(String.self, forKey: .description)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        tainted = try c.decodeIfPresent(Bool.self, forKey: .tainted) ?? false
+        sources = Array(((try? c.decodeIfPresent([String].self, forKey: .sources)) ?? []).prefix(5))
+        warnings = Array(((try? c.decodeIfPresent([String].self, forKey: .warnings)) ?? []).prefix(5))
+        created = try c.decodeIfPresent(Double.self, forKey: .created) ?? 0
+        expiresIn = try c.decodeIfPresent(Double.self, forKey: .expiresIn) ?? 120
     }
 }
 

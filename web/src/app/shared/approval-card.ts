@@ -69,6 +69,16 @@ let nextCard = 0;
             data-testid="approval-detail"
             >{{ approval().detail }}</pre>
         }
+        @for (warning of approval().warnings; track $index) {
+          <div
+            role="alert"
+            class="border-destructive/30 bg-destructive/5 text-foreground flex gap-2 rounded-lg border px-2.5 py-2 text-xs leading-relaxed"
+            data-testid="approval-warning"
+          >
+            <ng-icon name="lucideShieldAlert" class="text-destructive mt-px shrink-0 text-[14px]" />
+            <p>{{ warning }}</p>
+          </div>
+        }
         @if (approval().tainted) {
           <div
             role="note"
@@ -78,6 +88,11 @@ let nextCard = 0;
             <p>
               This request involves content from outside: a web page, search result, file or earlier
               answer based on one. Approve only if this is what you asked for.
+              @if (approval().sources.length) {
+                <span class="text-muted-foreground mt-1 block" data-testid="approval-sources">
+                  Read before this: {{ approval().sources.join(', ') }}.
+                </span>
+              }
             </p>
           </div>
         }

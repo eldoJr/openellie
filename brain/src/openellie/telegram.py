@@ -516,6 +516,10 @@ class TelegramBot:
                     "result, file, photo or forwarded message). Approve only if this is what "
                     "you asked for."
                 )
+            if req.sources:
+                text += "\nRead before this: " + ", ".join(req.sources) + "."
+            for warning in req.warnings:
+                text += f"\n⚠ {warning}"
             keyboard = {
                 "inline_keyboard": [
                     [
@@ -835,6 +839,13 @@ class TelegramBot:
                 # Tainted from the start if this request carries outside content, or if
                 # recent history holds an answer written after reading some.
                 untrusted_input=own_outside_content or carried,
+                taint_source=(
+                    "the forwarded message"
+                    if forwarded
+                    else f"the {attachment.label} you sent"
+                    if attachment is not None
+                    else "an earlier answer that used outside content"
+                ),
             )
         else:
             routed = self._router.reply(messages, vision=vision, prefer_heavy=asked_for_heavy)

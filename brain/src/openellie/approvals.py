@@ -37,6 +37,8 @@ class PendingApproval:
             "description": self.request.description,
             "detail": self.request.detail,
             "tainted": self.request.tainted,
+            "sources": list(self.request.sources),
+            "warnings": list(self.request.warnings),
             "created": self.created,
             "expires_in": max(0, round(self.expires - now)),
         }
