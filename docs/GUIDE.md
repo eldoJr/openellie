@@ -162,6 +162,15 @@ Ellie reads your calendar and contacts from macOS, which syncs your Google accou
 
 The helper (`mac/EllieHelper`) reads, and adds or deletes one event when you approve it. It cannot edit events or contacts, has no network code, and keeps nothing between runs. `scripts/build-helper.sh` signs it with your Apple Development identity when Xcode has one, so macOS keeps the permission across rebuilds; otherwise it is signed ad hoc and macOS asks again after each rebuild. The brain runs it with `open -W` so macOS attributes the permission to Ellie Helper, not to Python. Event and contact details you ask about are sent to NVIDIA as part of that reply, like any tool result. Switch it off with `personal_data_enabled = false`.
 
+### Desktop launcher
+
+Press **⌥ Space** (Option-Space) anywhere to open Ellie in a floating panel, like Spotlight. Type, press Return, and the answer streams in with the same tool steps and approval cards as the web UI and the iPhone. Approving needs **Touch ID** (or your password). **Esc** or ⌥ Space hides it. A sparkles icon in the menu bar opens it too, or the web UI.
+
+- Install: `scripts/build-launcher.sh`. It builds `mac/EllieLauncher` into `~/Applications/Ellie.app`, signs it with your Apple Development identity when there is one, starts it, and adds it to login items (turn that off in System Settings > General > Login Items).
+- It talks only to the brain on this Mac (`127.0.0.1`), using the local API token in `~/.openellie/api_token`. It shares one conversation with the web UI and the iPhone.
+- It reuses `EllieKit`, the iPhone app's tested client, conversation and approvals code. Plain HTTP is allowed only to this Mac's own address; everything else must be HTTPS.
+- The shortcut uses macOS's hot key API, which needs no Accessibility permission and sees no other keystrokes. It replaces typing a non-breaking space with ⌥ Space.
+
 ### 5. Guided setup
 
 `openellie onboard` walks through five steps and asks before changing anything:

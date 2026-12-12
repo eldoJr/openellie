@@ -200,7 +200,12 @@ public struct BrainClient: Sendable {
     static func makeRequest(_ base: URL, path: [String], method: String, token: String?) throws
         -> URLRequest
     {
-        guard base.scheme == "https", base.host() != nil else { throw BrainError.notHTTPS }
+        // HTTPS always, except to this Mac's own brain (the Mac launcher), which never
+        // leaves the machine.
+        let loopback = ["127.0.0.1", "localhost", "::1"].contains(base.host() ?? "")
+        guard base.scheme == "https" || (base.scheme == "http" && loopback), base.host() != nil else {
+            throw BrainError.notHTTPS
+        }
         // appending(component:) escapes each piece, so an id can never add a path segment.
         let url = path.reduce(base) { $0.appending(component: $1) }
         var request = URLRequest(url: url)

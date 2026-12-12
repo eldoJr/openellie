@@ -66,6 +66,16 @@ import Testing
         await #expect(throws: BrainError.notHTTPS) { try await client.ping() }
     }
 
+    @Test func plainHTTPIsAllowedOnlyToThisMac() async throws {
+        var creds = credentials
+        creds.serverURL = URL(string: "http://127.0.0.1:8787")!
+        try await BrainClient(credentials: creds, transport: ScriptedTransport([.json(200, "{}")])).ping()
+        creds.serverURL = URL(string: "http://127.0.0.1.evil.example")!
+        await #expect(throws: BrainError.notHTTPS) {
+            try await BrainClient(credentials: creds, transport: ScriptedTransport([])).ping()
+        }
+    }
+
     @Test func chatStreamsEventsInOrder() async throws {
         let transport = ScriptedTransport([
             .stream(

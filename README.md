@@ -44,7 +44,7 @@
 
 | | |
 | --- | --- |
-| **Chat anywhere** | A Telegram bot, a web UI on your Mac, and a native iPhone app over Tailscale. The web UI and the phone share one conversation. |
+| **Chat anywhere** | A Telegram bot, a desktop launcher on ⌥ Space, a web UI on your Mac, and a native iPhone app over Tailscale. The launcher, web UI and phone share one conversation. |
 | **Tools** | Web search with your own [SearXNG](https://github.com/searxng/searxng), reading web pages, a private workspace folder, reminders, notes, exact arithmetic, and Python in a macOS sandbox with no network and no access to your files. |
 | **Mac control** | Open, quit and arrange apps and windows; find, read, move, copy and trash files in Desktop, Documents and Downloads; volume, dark mode, screen lock and status. Every change to files asks first; there is no shell. |
 | **Calendar, contacts, email and notes** | Your Google calendar, contacts and Gmail, and Apple Notes, through macOS: today's schedule, adding or removing events, an address, your inbox, sending email, finding and writing notes. Every change and every email asks first. Ellie never holds your Google password |
@@ -124,7 +124,7 @@ cargo install --path cli --locked
 openellie onboard
 ```
 
-Then open **http://127.0.0.1:8787** and sign in with the local token (`pbcopy < ~/.openellie/api_token` copies it without showing it). For web search, run `scripts/searxng.sh install` once. For calendar and contacts, add your Google account (with Mail) in System Settings > Internet Accounts and run `scripts/build-helper.sh` once. For the iPhone app, follow [ios/README.md](ios/README.md).
+Then open **http://127.0.0.1:8787** and sign in with the local token (`pbcopy < ~/.openellie/api_token` copies it without showing it). For web search, run `scripts/searxng.sh install` once. For calendar and contacts, add your Google account (with Mail) in System Settings > Internet Accounts and run `scripts/build-helper.sh` once. For the desktop launcher (⌥ Space), run `scripts/build-launcher.sh`. For the iPhone app, follow [ios/README.md](ios/README.md).
 
 ## Commands
 
@@ -165,6 +165,7 @@ Prompt injection is reduced, not solved: approvals limit what a hostile page can
 | [`cli/`](cli) | Rust terminal app: setup, service control, pairing, backups |
 | [`web/`](web) | Angular web UI: chat, approvals, activity, status |
 | [`ios/`](ios) | iPhone app: the `EllieKit` Swift package and the SwiftUI app |
+| [`mac/`](mac) | Desktop launcher (⌥ Space) and Ellie Helper (calendar, contacts, mail, notes) |
 | [`scripts/`](scripts) | SearXNG setup |
 | [`docs/`](docs) | Guide, security, architecture, development and study notes |
 

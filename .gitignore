@@ -30,3 +30,4 @@ ios/EllieKit/.build/
 ios/EllieKit/.swiftpm/
 DerivedData/
 mac/EllieHelper/.build/
+mac/EllieLauncher/.build/
