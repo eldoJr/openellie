@@ -20,7 +20,7 @@ from typing import Any
 from .audit import AuditLog
 from .config import Settings
 from .injection import check_outbound, inspect, model_note
-from .nim import Message, TextDelta, ToolCall, ToolCalls
+from .nim import Message, NimError, TextDelta, ToolCall, ToolCalls
 from .router import ModelRouter
 from .tools import Confirm, Permission, ToolContext, ToolError, ToolRegistry, ToolResult
 from .tools.schema import validate_args
@@ -37,7 +37,9 @@ TOOLS_PROMPT = (
     "preferences, health or past requests), check older conversations with search_memory. "
     "Facts about the Mac (battery, disk, volume, appearance, apps, windows, files) must come "
     "from a mac_ tool called in this request. Never answer them from memory or earlier "
-    "replies, and never estimate them: call the tool."
+    "replies, and never estimate them: call the tool. "
+    "If none of your tools can do what he asks, say so in one sentence and stop; do not "
+    "keep calling other tools to look for a way."
 )
 
 DENIED = (
@@ -202,6 +204,25 @@ def describe_source(tool: str, audit: dict) -> str:
         "read_file": "a file in the workspace",
         "search_memory": "an earlier conversation that used outside content",
     }.get(tool, f"output of {tool}")
+
+
+OUT_OF_STEPS = (
+    "I could not finish that, Sir: none of my tools could do it in the steps I have. "
+    "Tell me how you would like to proceed."
+)
+
+
+async def _until_empty_answer(turn, *, after_tools: bool):
+    """The model's events, but after tools ran an empty final answer becomes a plain
+    sentence instead of an error (seen live after a run of tool calls)."""
+    try:
+        async for event in turn:
+            yield event
+    except NimError as exc:
+        if after_tools and exc.status is None and "no answer text" in str(exc):
+            yield TextDelta(OUT_OF_STEPS)
+            return
+        raise
 
 
 def _phase(result: ToolResult) -> str:
@@ -396,7 +417,8 @@ class AgentRun:
             checking = self.tool_calls == 0 and not last_step
             held: list[str] = []
             claim: bool | None = None if checking else False  # None: opening not seen yet
-            async for event in turn:
+            events = _until_empty_answer(turn, after_tools=self.tool_calls > 0)
+            async for event in events:
                 # Known from the first event on, so the caller can mention a fallback in time.
                 self.model = turn.model or self.model
                 self.fell_back_from = self.fell_back_from or turn.fell_back_from

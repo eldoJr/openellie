@@ -1,4 +1,8 @@
 import {
+  lucideCalendarX,
+  lucideCalendarDays,
+  lucideCalendarPlus,
+  lucideContact,
   lucideAppWindow,
   lucideCopy,
   lucideFolderInput,
@@ -27,6 +31,10 @@ import {
 
 /** Icons for every tool, registered once with provideIcons(). */
 export const TOOL_ICONS = {
+  lucideCalendarX,
+  lucideCalendarDays,
+  lucideCalendarPlus,
+  lucideContact,
   lucideAppWindow,
   lucideCopy,
   lucideFolderInput,
@@ -76,6 +84,31 @@ const TOOLS: Record<string, ToolInfo> = {
   calculate: { running: 'Calculating', done: 'Calculated', icon: 'lucideCalculator' },
   get_current_time: { running: 'Checking the time', done: 'Checked the time', icon: 'lucideClock' },
   run_python: { running: 'Running Python', done: 'Ran Python', icon: 'lucideTerminal' },
+  calendar_list: {
+    running: 'Checking calendars',
+    done: 'Checked calendars',
+    icon: 'lucideCalendarDays',
+  },
+  calendar_events: {
+    running: 'Reading the calendar',
+    done: 'Read the calendar',
+    icon: 'lucideCalendarDays',
+  },
+  calendar_add_event: {
+    running: 'Adding an event',
+    done: 'Added an event',
+    icon: 'lucideCalendarPlus',
+  },
+  calendar_delete_event: {
+    running: 'Deleting an event',
+    done: 'Deleted an event',
+    icon: 'lucideCalendarX',
+  },
+  contacts_search: {
+    running: 'Looking up contacts',
+    done: 'Looked up contacts',
+    icon: 'lucideContact',
+  },
   mac_list_apps: { running: 'Checking apps', done: 'Checked apps', icon: 'lucideAppWindow' },
   mac_open_app: { running: 'Opening an app', done: 'Opened an app', icon: 'lucideRocket' },
   mac_quit_app: { running: 'Quitting an app', done: 'Quit an app', icon: 'lucidePower' },

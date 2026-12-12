@@ -45,6 +45,7 @@ from .sandbox import Sandbox
 from .tools import ToolContext, default_registry
 from .tools.files import ensure_workspace
 from .tools.mac import MacControl
+from .tools.pim import PimHelper
 from .tools.recall import recall_block
 from .tools.reminders import ReminderStore
 from .tools.search import SearchClient
@@ -325,6 +326,7 @@ class TelegramBot:
         sandbox: Sandbox | None = None,
         persona: Persona | None = None,
         mac: MacControl | None = None,
+        pim: PimHelper | None = None,
     ):
         self.client = client
         self.allowlist = allowlist
@@ -351,7 +353,7 @@ class TelegramBot:
         self._agent = (
             Agent(
                 self._router,
-                default_registry(settings, sandbox, self._search, mac=mac),
+                default_registry(settings, sandbox, self._search, mac=mac, pim=pim),
                 settings,
                 self.audit,
                 admit_tool=self._policy.admit_tool,

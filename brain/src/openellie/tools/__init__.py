@@ -8,6 +8,7 @@ from .basic import CALCULATE, GET_CURRENT_TIME, REMEMBER
 from .code import make_run_python
 from .files import LIST_FILES, READ_FILE, WRITE_FILE
 from .mac import MacControl, make_mac_tools
+from .pim import PimHelper, make_pim_tools
 from .recall import SEARCH_MEMORY
 from .reminders import CANCEL_REMINDER, LIST_REMINDERS, SET_REMINDER
 from .search import WEB_SEARCH
@@ -47,6 +48,7 @@ def default_registry(
     *,
     reminders: bool = True,
     mac: MacControl | None = None,
+    pim: PimHelper | None = None,
 ) -> ToolRegistry:
     """`reminders=False` leaves out the reminder tools, for channels that cannot deliver them
     (reminders arrive as Telegram messages)."""
@@ -68,4 +70,6 @@ def default_registry(
         tools.append(make_run_python(Confirm(settings.code_confirm)))
     if mac is not None and settings.mac_tools_enabled:
         tools += make_mac_tools(mac)
+    if pim is not None and settings.personal_data_enabled:
+        tools += make_pim_tools(pim)
     return ToolRegistry(tools)

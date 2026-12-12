@@ -64,6 +64,8 @@ class Settings:
     auto_backup: bool = True
     # Mac control: apps, windows, settings, and files in these folders of your home.
     mac_tools_enabled: bool = True
+    # Calendar and contacts through macOS (Ellie Helper.app, scripts/build-helper.sh).
+    personal_data_enabled: bool = True
     mac_folders: tuple[str, ...] = ("Desktop", "Documents", "Downloads")
     backup_keep: int = 7
     heavy_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"

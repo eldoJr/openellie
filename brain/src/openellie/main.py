@@ -25,6 +25,7 @@ from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_
 from .telegram import TelegramBot, TelegramClient
 from .tools.mac import MacControl
 from .tools.mac import available as mac_available
+from .tools.pim import PimHelper
 from .tools.reminders import ReminderStore
 from .tools.search import SearchClient
 
@@ -108,6 +109,15 @@ def build_app():
     )
     if mac:
         log.info("Mac control is on (files in: %s)", mac.allowed())
+    pim = (
+        PimHelper.find(state)
+        if mac_available() and settings.personal_data_enabled and settings.tools_enabled
+        else None
+    )
+    if pim:
+        log.info("Calendar and contacts are on (through %s)", pim.app.name)
+    elif mac_available() and settings.personal_data_enabled:
+        log.info("Calendar and contacts are off: run scripts/build-helper.sh to install the helper")
     bot = (
         TelegramBot(
             TelegramClient(tg_token),
@@ -121,6 +131,7 @@ def build_app():
             reminders=ReminderStore(state / "reminders.sqlite"),
             sandbox=sandbox,
             mac=mac,
+            pim=pim,
         )
         if tg_token
         else None
@@ -154,6 +165,7 @@ def build_app():
         devices=DeviceStore(state / "devices.json"),
         state_dir=state,
         mac=mac,
+        pim=pim,
     )
 
 

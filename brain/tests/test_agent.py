@@ -532,3 +532,30 @@ async def test_a_guessed_mac_figure_before_the_real_tool_call_is_not_shown(tmp_p
     agent, _ = build(router)
     out, _ = await run(agent, make_ctx(tmp_path), Confirmations(), "batería?")
     assert "68%" not in out and out.endswith("80% de carga.")
+
+
+async def test_an_empty_answer_after_tools_becomes_a_plain_sentence(tmp_path):
+    from openellie.agent import OUT_OF_STEPS
+    from openellie.nim import NimError
+
+    class EmptyEnd(ScriptedRouter):
+        def turn(self, messages, **kwargs):
+            if self.turns:
+                return super().turn(messages, **kwargs)
+
+            async def boom():
+                raise NimError("the model returned no answer text", None)
+                yield  # pragma: no cover
+
+            class Turn:
+                model, fell_back_from = "m", None
+
+                def __aiter__(self):
+                    return boom()
+
+            return Turn()
+
+    router = EmptyEnd([call("calculate", {"expression": "1+1"})])
+    agent, _ = build(router)
+    out, _ = await run(agent, make_ctx(tmp_path), Confirmations())
+    assert out == OUT_OF_STEPS

@@ -137,6 +137,24 @@ Ellie can work on your Mac itself. There is no shell tool: each action is a fixe
 - **No invented figures:** if a reply states battery, disk or volume figures in a request where no Mac tool ran, the brain drops it and asks again (English, Portuguese, Spanish and French wording).
 - Switch it all off with `mac_tools_enabled = false`.
 
+### Calendar and contacts
+
+Ellie reads your calendar and contacts from macOS, which syncs your Google account. She never holds your Google password or a token.
+
+1. In **System Settings > Internet Accounts**, add your Google account with **Calendars** and **Contacts** on.
+2. Build and install the helper once: `scripts/build-helper.sh`. It puts `Ellie Helper.app` in `~/.openellie/helper`, signed on your Mac. Then `openellie service restart`.
+3. The first time you ask about your calendar or contacts, macOS asks whether **Ellie Helper** may access them. Choose **Full Access** for calendars.
+
+| Tool | What it does | Asks you first? |
+| --- | --- | --- |
+| `calendar_list` | Your calendars and which account they belong to | No |
+| `calendar_events` | Events for a day or a range (up to 62 days), optionally filtered by words | No, but events count as outside content: invites are written by other people |
+| `calendar_add_event` | Adds an event, with its exact day, time, place and calendar shown first | **Always** |
+| `calendar_delete_event` | Deletes one event (one occurrence of a repeating one). The helper deletes only if the id, title and start all match what you approved | **Always** |
+| `contacts_search` | Finds people by name: email, phone, birthday | No, counted as outside content |
+
+The helper (`mac/EllieHelper`) reads, and adds or deletes one event when you approve it. It cannot edit events or contacts, has no network code, and keeps nothing between runs. `scripts/build-helper.sh` signs it with your Apple Development identity when Xcode has one, so macOS keeps the permission across rebuilds; otherwise it is signed ad hoc and macOS asks again after each rebuild. The brain runs it with `open -W` so macOS attributes the permission to Ellie Helper, not to Python. Event and contact details you ask about are sent to NVIDIA as part of that reply, like any tool result. Switch it off with `personal_data_enabled = false`.
+
 ### 5. Guided setup
 
 `openellie onboard` walks through five steps and asks before changing anything:
