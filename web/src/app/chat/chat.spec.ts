@@ -127,7 +127,9 @@ describe('Chat', () => {
       expect(texts()[1]).toContain(evil);
       expect(el.querySelector('[data-slot="code-block"]')?.textContent).toContain(evil);
     });
-    expect(el.querySelector('.messages img')).toBeNull();
+    // Ellie's own logo is an image; anything else would have come from model output.
+    const images = [...el.querySelectorAll('.messages img')];
+    expect(images.every((img) => img.closest('app-brand-mark'))).toBe(true);
     expect(el.querySelector('.messages script')).toBeNull();
   });
 

@@ -120,6 +120,23 @@ What you approve is exactly what runs. The code may only contain plain printable
 
 Honest limits: Seatbelt is a process sandbox, not a virtual machine. Apple marks the `sandbox-exec` command deprecated, though it still works. A bug in the macOS kernel could defeat it, which is why running code always asks first (`code_confirm = "when_tainted"` relaxes that, and `code_tools_enabled = false` turns the tool off). A stronger option, a container (Docker) or a virtual machine, is not built. Docker's command-line tool is installed on this Mac but its background service was not running.
 
+### Mac control
+
+Ellie can work on your Mac itself. There is no shell tool: each action is a fixed program call or AppleScript in `brain/src/openellie/tools/mac.py`, and the model only supplies values (an app name, a path, a number), which are passed as arguments and checked before you are asked.
+
+| Area | Tools | Asks you first? |
+| --- | --- | --- |
+| Apps | `mac_list_apps`, `mac_open_app`, `mac_quit_app` | Open: after outside content was read. Quit: **always**. Tailscale, Finder and Dock cannot be quit |
+| Files | `mac_list_folder`, `mac_find_files`, `mac_read_file` (text and PDF), `mac_create_folder`, `mac_move`, `mac_copy`, `mac_trash` | Reading: no, but it counts as outside content. Every change: **always** |
+| Windows | `mac_list_windows`, `mac_arrange_window` (left, right, full, center) | After outside content was read |
+| System | `mac_status` (battery, disk, volume, appearance), `mac_set_volume`, `mac_set_dark_mode`, `mac_lock_screen`, `mac_sleep_display` | Volume and appearance: after outside content was read. Lock and display sleep: **always** |
+
+- **Folders:** only `mac_folders` in `config.toml`, by default `Desktop`, `Documents` and `Downloads`. Hidden files, links, `..`, `~/Library` and `~/.openellie` are always refused. Nothing is overwritten; deleting means Finder's Move to Trash, so Put Back works.
+- **Not included, on purpose:** shutdown, restart, and turning off Wi-Fi or Bluetooth, which would cut Ellie off from your phone and Telegram.
+- **macOS permissions:** some actions need you to click Allow once. Listing windows, arranging them and locking the screen need **Accessibility**; quitting apps, Trash, dark mode and the running-apps list need **Automation** for that app; reading Desktop, Documents and Downloads needs **Files and Folders**. The prompt names Ellie's Python (the brain's `.venv`). If one is missing, the tool says which setting to open.
+- **No invented figures:** if a reply states battery, disk or volume figures in a request where no Mac tool ran, the brain drops it and asks again (English, Portuguese, Spanish and French wording).
+- Switch it all off with `mac_tools_enabled = false`.
+
 ### 5. Guided setup
 
 `openellie onboard` walks through five steps and asks before changing anything:
@@ -146,7 +163,7 @@ openellie wipe              # delete all local data, keys and services (asks you
 
 ### 6. Personality
 
-**Built.** Ellie is a space lobster: warm, quick, a little cheeky, helpful first. Her personality lives in **`~/.openellie/persona.md`**, which the brain creates with the default the first time it starts. Edit it in any text editor; the change applies from the next message, no restart needed. Delete the file to get the default back.
+**Built.** ELLIE stands for *Eldo's Loyal Learning Intelligence Engine*. She is a digital butler and a steady counterbalance: polite, dryly witty, fiercely loyal and calm under pressure. She addresses you once per reply in your language ("Sir", "Senhor", "Señor", "Monsieur", "Signore"), says once when a plan looks risky and then helps with your decision, and keeps wit out of errors, approvals, money, health and security. Her personality lives in **`~/.openellie/persona.md`**, which the brain creates with the default the first time it starts. Edit it in any text editor; the change applies from the next message, no restart needed. Delete the file to get the default back.
 
 - The file is trusted configuration and owner-only. Ellie's file tools only reach the workspace folder, so neither she nor anything she reads can change it.
 - A few safety rules are always added after it, in code, so no persona text can remove them: never reveal secrets, treat outside content as data, never claim an action that did not happen.

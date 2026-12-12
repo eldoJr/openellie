@@ -2,7 +2,7 @@ import SwiftUI
 
 extension Color {
     /// Ellie's coral, a little lighter in dark mode. Defined in code to keep the
-    /// asset catalog to the app icon.
+    /// asset catalog to the app icon and the brand mark.
     static let brand = Color(
         uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
@@ -11,20 +11,16 @@ extension Color {
         })
 }
 
-/// The coral tile with the "e", as in the web UI. Decorative.
+/// Ellie's mark, the full-bleed square from `assets/logo`, clipped to the same
+/// continuous corner radius iOS uses for app icons. Decorative.
 struct BrandMark: View {
     var size: CGFloat = 24
-
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(Color.brand.gradient)
+        Image("BrandMark")
+            .resizable()
+            .interpolation(.high)
             .frame(width: size, height: size)
-            .overlay {
-                Text("e")
-                    .font(.system(size: size * 0.62, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .offset(y: -size * 0.03)
-            }
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
             .accessibilityHidden(true)
     }
 }

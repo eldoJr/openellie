@@ -62,6 +62,9 @@ class Settings:
     memory_retention_days: int = 30
     # A private backup in ~/.openellie/backups once a day; the newest few are kept.
     auto_backup: bool = True
+    # Mac control: apps, windows, settings, and files in these folders of your home.
+    mac_tools_enabled: bool = True
+    mac_folders: tuple[str, ...] = ("Desktop", "Documents", "Downloads")
     backup_keep: int = 7
     heavy_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     heavy_reasoning_effort: str = "low"
@@ -131,6 +134,18 @@ class Settings:
                 raise ConfigError(
                     "public_url must be a plain https:// address, e.g. https://mac.tail1234.ts.net"
                 )
+        for folder in self.mac_folders:
+            parts = folder.split("/")
+            if (
+                not folder
+                or folder.startswith(("/", "~"))
+                or any(not p or p.startswith(".") for p in parts)
+                or parts[0] == "Library"
+            ):
+                raise ConfigError(
+                    f"mac_folders: {folder!r} must be a folder inside your home, such as "
+                    "Documents or Projects/work (not hidden, not Library)"
+                )
         for host in self.allowed_hosts:
             if not _HOST_NAME.fullmatch(host):
                 raise ConfigError(f"allowed_hosts: {host!r} is not a host name")
@@ -146,7 +161,7 @@ class Settings:
 _HOST_NAME = re.compile(
     r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
 )
-LIST_SETTINGS = ("allowed_origins", "allowed_hosts")
+LIST_SETTINGS = ("allowed_origins", "allowed_hosts", "mac_folders")
 
 
 def _check_type(key: str, value: object) -> None:

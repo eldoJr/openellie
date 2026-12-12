@@ -15,10 +15,11 @@ from .test_actions_bot import make_bot, sse_text
 from .test_telegram import OWNER, msg
 
 
-def test_without_a_file_the_default_lobster_persona_is_used():
+def test_without_a_file_the_default_butler_persona_is_used():
     prompt = Persona(None).system_prompt()
     assert prompt.startswith(DEFAULT_PERSONA) and prompt.endswith(CORE_RULES)
-    assert "Ellie" in DEFAULT_PERSONA and "lobster" in DEFAULT_PERSONA
+    assert "Eldo's Loyal Learning Intelligence Engine" in DEFAULT_PERSONA
+    assert "Eldo Macuacua" in DEFAULT_PERSONA and "counterbalance" in DEFAULT_PERSONA
     assert SYSTEM_PROMPT == prompt  # the old constant still means "the default"
 
 
@@ -130,3 +131,10 @@ def test_the_web_chat_uses_the_persona_too(tmp_path):
         "/v1/chat", json={"message": "hello"}, headers={"Authorization": "Bearer " + "t" * 40}
     )
     assert seen[0]["messages"][0]["content"].startswith("You are Ellie, a gentle librarian.")
+
+
+def test_the_default_persona_names_the_form_of_address_per_language():
+    for word in ('"Sir"', '"Senhor"', '"Señor"', '"Monsieur"', '"Signore"'):
+        assert word in DEFAULT_PERSONA
+    assert "once in every reply" in DEFAULT_PERSONA
+    assert "lobster" not in DEFAULT_PERSONA and "🦞" not in DEFAULT_PERSONA

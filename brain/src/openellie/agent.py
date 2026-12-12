@@ -34,7 +34,10 @@ TOOLS_PROMPT = (
     "tried. Some actions ask the user for approval first. If the user declines, accept it, do "
     "not try again, and say that you did not do it. After using tools, answer briefly. "
     "Before saying you do not know something about the user (their people, plans, "
-    "preferences, health or past requests), check older conversations with search_memory."
+    "preferences, health or past requests), check older conversations with search_memory. "
+    "Facts about the Mac (battery, disk, volume, appearance, apps, windows, files) must come "
+    "from a mac_ tool called in this request. Never answer them from memory or earlier "
+    "replies, and never estimate them: call the tool."
 )
 
 DENIED = (
@@ -51,19 +54,35 @@ DENIED = (
 _ACTION_VERBS = (
     r"saved|created|written|wrote|set|scheduled|added|updated|deleted|removed|"
     r"cancell?ed|ran|run|executed|stored|remembered|noted|overwritten|sent|fetched|"
-    r"downloaded|searched|made"
+    r"downloaded|searched|made|checked|verified|looked up|recorded|found"
 )
 _CLAIM = re.compile(
     r"^\W*(?:done|all set|saved|created|written)\b"
     rf"|\bi(?:'ve|\u2019ve| have)?\s+(?:just\s+|now\s+|successfully\s+|already\s+|also\s+)*"
     rf"(?:{_ACTION_VERBS})\b"
     rf"|\b(?:has|have)\s+(?:already\s+|also\s+)?been\s+(?:successfully\s+)?(?:{_ACTION_VERBS})\b"
-    rf"|\balready\s+(?:been\s+)?(?:{_ACTION_VERBS})\b",
+    rf"|\balready\s+(?:been\s+)?(?:{_ACTION_VERBS})\b"
+    # "I am checking the logs now": an action in progress, which needs a tool call to be true.
+    r"|\bi(?:'m|\u2019m| am)\s+(?:now\s+|just\s+)?(?:checking|looking into|looking up|"
+    r"searching|running|saving|writing|setting|scheduling|fetching|sending)\b"
+    r"|\bhere(?:'s|\u2019s| is| are)\s+what\s+i\s+(?:found|see|got)\b",
     re.IGNORECASE,
 )
 # "I created it earlier" answers a question about the past: not a claim about this request.
 _ABOUT_THE_PAST = re.compile(
     r"\b(?:earlier|previously|before|last time|yesterday|in our last)\b", re.IGNORECASE
+)
+# Figures about the Mac that only a tool can know. Stated with no tool call, they are
+# invented (seen live: a made-up battery level and volume).
+_BATTERY_WORDS = r"battery|bateria|batería|batterie"
+_BATTERY = rf"(?:{_BATTERY_WORDS})"
+_VOLUME = r"(?:volume|volumen)"
+_FREE = r"(?:free|available|left|livres?|dispon[ií]ve(?:l|is)|libres?|disponibles?|restants?)"
+_MAC_FACT = re.compile(
+    rf"\b{_BATTERY}\b[^.\n]{{0,30}}\b\d{{1,3}}\s?%|\b\d{{1,3}}\s?%[^.\n]{{0,20}}\b(?:{_BATTERY_WORDS}|charged|carregad[ao]|cargad[ao]|chargée?)\b"
+    rf"|\b\d+(?:[.,]\d+)?\s?(?:GB|TB|MB|Go|To)\b[^.\n]{{0,15}}\b{_FREE}"
+    rf"|\b{_VOLUME}\b[^.\n]{{0,30}}\b\d{{1,3}}\s?%",
+    re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"[.!?\n](?:\s|$)")
 CLAIM_PREFIX_CHARS = 200
@@ -73,11 +92,11 @@ CLAIM_NOTE = (
     "described has actually been done. Earlier replies in this conversation are not proof "
     "that a file, note or task exists. If the user asked you to do something, call the "
     "right tool now. If you are not sure whether it exists, check with a tool. Otherwise "
-    "answer without claiming that anything was done.)"
+    "answer without claiming that anything was done. Do not mention this check or "
+    "apologise for it: just give the answer.)"
 )
 NOT_DONE = (
-    "I have not done that: I did not actually run the tool for it, so nothing changed. "
-    "Ask me again and I will do it properly."
+    "I could not do that properly, Sir: I did not use the tool it needs. Please ask me again."
 )
 
 
@@ -87,6 +106,8 @@ def claims_action(text: str, *, strict: bool = False) -> bool:
     Normally "I created it earlier" is allowed, as an answer about the past. `strict` is
     used after the model was already caught once: then "earlier" is no excuse."""
     head = text[:CLAIM_PREFIX_CHARS]
+    if _MAC_FACT.search(head):
+        return True
     if not _CLAIM.search(head):
         return False
     return strict or not _ABOUT_THE_PAST.search(head)
@@ -167,6 +188,7 @@ def format_result(name: str, text: str, untrusted: bool) -> str:
 
 
 MAX_SOURCES = 4
+RESERVED_AUDIT = frozenset({"tool", "ok", "ms", "error"})
 
 
 def describe_source(tool: str, audit: dict) -> str:
@@ -298,7 +320,9 @@ class Agent:
             log.error("tool %s crashed: %s", tool.name, type(exc).__name__)
             self._record(tool.name, started, ok=False, error=type(exc).__name__)
             return ToolResult("Error: the tool failed.")
-        self._record(tool.name, started, ok=True, **result.audit)
+        # A tool's own details may not overwrite the fields the log sets itself.
+        details = {k: v for k, v in result.audit.items() if k not in RESERVED_AUDIT}
+        self._record(tool.name, started, ok=True, **details)
         limit = self.settings.max_tool_result_chars
         if len(result.text) > limit:
             result = ToolResult(
@@ -403,7 +427,9 @@ class AgentRun:
                     continue
                 yield NOT_DONE
                 return
-            if held:  # it described the action, then really called the tool
+            # It described the action, then really called the tool: keep the words. But a
+            # Mac figure stated before the tool ran was guessed, so it is dropped.
+            if held and not _MAC_FACT.search("".join(held)):
                 yield "".join(held)
             if not calls or last_step:
                 return

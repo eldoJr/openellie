@@ -32,6 +32,7 @@ from .persona import Persona
 from .router import ModelRouter
 from .tools import ToolContext, default_registry
 from .tools.files import ensure_workspace
+from .tools.mac import MacControl
 from .tools.recall import recall_block
 from .tools.reminders import ReminderStore
 from .tools.web import SafeFetcher
@@ -68,6 +69,7 @@ class WebChat:
         sandbox: object | None = None,
         search: object | None = None,
         admit_tool: Callable[[int], bool] = lambda user_id: True,
+        mac: MacControl | None = None,
     ):
         self._settings = settings
         self._router = router
@@ -86,7 +88,7 @@ class WebChat:
         self.agent = (
             Agent(
                 router,
-                default_registry(settings, sandbox, search, reminders=False),
+                default_registry(settings, sandbox, search, reminders=False, mac=mac),
                 settings,
                 audit,
                 admit_tool=admit_tool,

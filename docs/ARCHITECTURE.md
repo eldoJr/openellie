@@ -26,7 +26,7 @@ How Ellie is put together, the decisions behind it, and the roadmap.
 | Rust terminal app with guided setup | Third-party skill or plugin marketplace |
 | Angular web UI on localhost | Other chat apps |
 | Voice: Telegram voice notes and the native iPhone app (built). Android: not planned | |
-| Lobster personality | |
+| Butler personality (ELLIE) | |
 
 ## Goals
 
@@ -37,7 +37,7 @@ How Ellie is put together, the decisions behind it, and the roadmap.
 | **Fast** | A long-running process with the chat connection kept open, and replies streamed from the NIM API. |
 | **Always on** | Runs as a background service that starts at login or boot and reconnects on its own. |
 | **Small and readable** | A small codebase one person can audit. Fewer features, fewer places for bugs. |
-| **Fun** | A lobster personality (see [Personality](GUIDE.md#6-personality)). |
+| **Character** | ELLIE, a polite, dryly witty digital butler and counterbalance (see [Personality](GUIDE.md#6-personality)). |
 
 ## Architecture
 

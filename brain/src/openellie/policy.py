@@ -82,7 +82,9 @@ class Policy:
             window.popleft()
         if len(window) >= s.rate_limit_per_minute:
             return self._deny(
-                user_id, "rate_limited", "You're going too fast for me. Give me a moment. 🦞"
+                user_id,
+                "rate_limited",
+                "One moment, Sir. That is more requests than I can take this minute.",
             )
 
         day, count = self._daily.get(user_id, (self._today(), 0))

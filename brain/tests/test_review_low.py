@@ -74,7 +74,7 @@ def test_web_chat_obeys_the_per_minute_limit():
     assert c.post("/v1/chat", json={"message": "one"}, headers=AUTH).status_code == 200
     assert c.post("/v1/chat", json={"message": "two"}, headers=AUTH).status_code == 200
     third = c.post("/v1/chat", json={"message": "three"}, headers=AUTH)
-    assert third.status_code == 429 and "fast" in third.json()["detail"]
+    assert third.status_code == 429 and "more requests" in third.json()["detail"]
 
 
 def test_web_chat_obeys_the_daily_limit():

@@ -23,6 +23,8 @@ from .persona import Persona
 from .sandbox import Sandbox
 from .secrets import get_nvidia_api_key, get_telegram_bot_token, load_or_create_api_token
 from .telegram import TelegramBot, TelegramClient
+from .tools.mac import MacControl
+from .tools.mac import available as mac_available
 from .tools.reminders import ReminderStore
 from .tools.search import SearchClient
 
@@ -99,6 +101,13 @@ def build_app():
     # One sandbox for every channel, so its one-program-at-a-time rule holds across them.
     sandbox = make_sandbox(settings, state) if nim and settings.tools_enabled else None
     search = SearchClient(settings.search_url) if settings.search_url else None
+    mac = (
+        MacControl(settings.mac_folders)
+        if mac_available() and settings.mac_tools_enabled and settings.tools_enabled
+        else None
+    )
+    if mac:
+        log.info("Mac control is on (files in: %s)", mac.allowed())
     bot = (
         TelegramBot(
             TelegramClient(tg_token),
@@ -111,6 +120,7 @@ def build_app():
             persona=persona,
             reminders=ReminderStore(state / "reminders.sqlite"),
             sandbox=sandbox,
+            mac=mac,
         )
         if tg_token
         else None
@@ -143,6 +153,7 @@ def build_app():
         search=search,
         devices=DeviceStore(state / "devices.json"),
         state_dir=state,
+        mac=mac,
     )
 
 

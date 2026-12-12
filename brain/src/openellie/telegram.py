@@ -44,6 +44,7 @@ from .router import ModelRouter
 from .sandbox import Sandbox
 from .tools import ToolContext, default_registry
 from .tools.files import ensure_workspace
+from .tools.mac import MacControl
 from .tools.recall import recall_block
 from .tools.reminders import ReminderStore
 from .tools.search import SearchClient
@@ -59,7 +60,7 @@ API_BASE = "https://api.telegram.org"
 TG_TEXT_LIMIT = 4096
 CHUNK_LIMIT = 4000  # leave headroom under Telegram's hard limit
 HELP_TEXT = (
-    "Ahoy! I'm Ellie 🦞 Ask me anything.\n\n"
+    "Good day, Sir. I'm ELLIE, at your service.\n\n"
     "Send a photo or a text file and I will read it.\n"
     "Send a voice note and I will listen and answer.\n"
     "/deep <question> uses the big model (slower)\n"
@@ -323,6 +324,7 @@ class TelegramBot:
         fetcher: SafeFetcher | None = None,
         sandbox: Sandbox | None = None,
         persona: Persona | None = None,
+        mac: MacControl | None = None,
     ):
         self.client = client
         self.allowlist = allowlist
@@ -349,7 +351,7 @@ class TelegramBot:
         self._agent = (
             Agent(
                 self._router,
-                default_registry(settings, sandbox, self._search),
+                default_registry(settings, sandbox, self._search, mac=mac),
                 settings,
                 self.audit,
                 admit_tool=self._policy.admit_tool,
@@ -675,7 +677,7 @@ class TelegramBot:
         ref = self._pick_file(msg)
         if ref is None:
             await send(
-                chat_id, "I can read text, photos, JPEG/PNG/WebP images, PDFs and text files. 🦞"
+                chat_id, "I can read text, photos, JPEG/PNG/WebP images, PDFs and text files."
             )
             return
         if ref == "too_large":
@@ -751,7 +753,9 @@ class TelegramBot:
         elif command == "/reset":
             self.memory.clear_history(chat_id)
             self.audit.record("history_reset", user_id=user_id)
-            await send(chat_id, "Fresh start. I forgot our conversation, but not your notes. 🦞")
+            await send(
+                chat_id, "A fresh start, Sir. The conversation is cleared; your notes are kept."
+            )
         elif command == "/remember":
             try:
                 number = self.memory.add_note(user_id, arg)
@@ -759,7 +763,7 @@ class TelegramBot:
                 await send(chat_id, str(exc))
             else:
                 self.audit.record("note_added", user_id=user_id, number=number)
-                await send(chat_id, f"Got it. Saved as note {number}. 🦞")
+                await send(chat_id, f"Noted, Sir. Saved as note {number}.")
         elif command == "/notes":
             notes = self.memory.notes(user_id)
             if not notes:

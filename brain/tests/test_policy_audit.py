@@ -108,7 +108,7 @@ async def test_bot_rate_limit_tells_user_once_per_message(tmp_path):
     await bot.handle_update(msg(OWNER, text="one"))
     fake.calls.clear()
     await bot.handle_update(msg(OWNER, text="two"))
-    assert "going too fast" in fake.sent("sendMessage")[0]["text"]
+    assert "more requests than I can take" in fake.sent("sendMessage")[0]["text"]
     assert any(e["kind"] == "denied" for e in bot.audit.recent())
 
 

@@ -56,6 +56,10 @@ Who and what we defend against:
 | **Supply chain** | Few dependencies. Lockfiles with exact versions for all three parts (`brain/requirements*.lock` with SHA-256 hashes, `cli/Cargo.lock`, `web/package-lock.json`). CI checks the locks are current and audits them for known vulnerabilities on every push and weekly. CI actions are pinned to commit hashes. Signed releases: not yet. |
 | **Updates** | No automatic update check and no telemetry. You update when you choose to. |
 
+### Mac control
+
+The Mac tools act on the real Mac, so they follow the strictest rules: no shell and no model-written scripts, values passed as arguments, files only in the folders you list (no hidden files, no links, no `..`, never `~/Library` or `~/.openellie`), nothing overwritten, deletes go to the Trash, and every file change, quit, lock and display sleep asks first. File and window names, file contents and app lists count as outside content, so reading a hostile file makes every later action in the request ask, with the injection warning shown. Actions that would cut Ellie off (shutdown, restart, Wi-Fi or Bluetooth off, quitting Tailscale) are not available.
+
 ### Prompt injection defences
 
 Approvals are the real defence: whatever the model is persuaded to do, a side effect after reading outside content needs your OK. The checks below make that OK better informed, and close two holes approval alone leaves open (`brain/src/openellie/injection.py`):

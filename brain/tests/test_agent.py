@@ -473,3 +473,62 @@ async def test_after_one_false_claim_earlier_is_no_excuse(tmp_path):
     agent, _ = build(router)
     out, reply = await run(agent, make_ctx(tmp_path), Confirmations())
     assert out == NOT_DONE and reply.false_claims == 2
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "I've checked the status page and Telegram is down.",
+        "I have verified the backup.",
+        "I looked up the flight.",
+        "Senhor, calm down. I am checking what failed first.",
+        "I'm now searching your memory and the logs.",
+        "Let me check. Here's what I found: nothing unusual.",
+    ],
+)
+def test_claims_of_checking_without_a_tool_are_caught(claim):
+    from openellie.agent import claims_action
+
+    assert claims_action(claim)
+
+
+@pytest.mark.parametrize(
+    ("reply", "invented"),
+    [
+        ("Sir, your Mac is at 87% battery and 240 GB free.", True),
+        ("- **Output volume:** 42%, unmuted", True),
+        ("Battery: 81%, discharging", True),
+        ("Sir, I have not checked the battery yet. Shall I?", False),
+        ("Prices rose 4% this year, Sir.", False),
+        ("Senhor, o seu disco tem 234 GB livres de 512 GB.", True),
+        ("La batería está al 80%.", True),
+        ("Le volume est à 38 %.", True),
+        ("A inflação foi de 4% este ano, Senhor.", False),
+    ],
+)
+def test_mac_figures_without_a_tool_are_treated_as_invented(reply, invented):
+    from openellie.agent import claims_action
+
+    assert claims_action(reply) is invented
+
+
+async def test_invented_mac_figures_are_dropped_and_the_tool_is_called(tmp_path):
+    router = ScriptedRouter(
+        pieces("Sir, your Mac is at 87% battery, with 240 GB free and the volume at 70%."),
+        [call("calculate", {"expression": "1+1"})],
+        text("Sir, here are the real figures."),
+    )
+    agent, _ = build(router)
+    out, reply = await run(agent, make_ctx(tmp_path), Confirmations(), "how is my mac?")
+    assert "87%" not in out and reply.false_claims == 1 and reply.tool_calls == 1
+
+
+async def test_a_guessed_mac_figure_before_the_real_tool_call_is_not_shown(tmp_path):
+    router = ScriptedRouter(
+        pieces("Senor, la batería tiene un 68% de carga, déjeme comprobarlo ahora mismo.")
+        + [call("calculate", {"expression": "1+1"})],
+        text("Senor, la batería tiene un 80% de carga."),
+    )
+    agent, _ = build(router)
+    out, _ = await run(agent, make_ctx(tmp_path), Confirmations(), "batería?")
+    assert "68%" not in out and out.endswith("80% de carga.")

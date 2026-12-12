@@ -96,6 +96,7 @@ def create_app(
     search: object | None = None,
     devices: DeviceStore | None = None,
     state_dir: Path | None = None,
+    mac: object | None = None,
 ) -> FastAPI:
     """`workspace` turns on tools in the web chat (they need the private workspace folder)."""
     router = ModelRouter(nim, settings, audit) if nim else None
@@ -116,6 +117,7 @@ def create_app(
             sandbox=sandbox,
             search=search,
             admit_tool=web_policy.admit_tool,
+            mac=mac,
         )
         if router
         else None

@@ -1,4 +1,17 @@
 import {
+  lucideAppWindow,
+  lucideCopy,
+  lucideFolderInput,
+  lucideFolderPlus,
+  lucideLaptop,
+  lucideLayoutGrid,
+  lucideLock,
+  lucideMonitorOff,
+  lucideMoon,
+  lucidePower,
+  lucideRocket,
+  lucideTrash2,
+  lucideVolume2,
   lucideBookmark,
   lucideCalculator,
   lucideClock,
@@ -14,6 +27,19 @@ import {
 
 /** Icons for every tool, registered once with provideIcons(). */
 export const TOOL_ICONS = {
+  lucideAppWindow,
+  lucideCopy,
+  lucideFolderInput,
+  lucideFolderPlus,
+  lucideLaptop,
+  lucideLayoutGrid,
+  lucideLock,
+  lucideMonitorOff,
+  lucideMoon,
+  lucidePower,
+  lucideRocket,
+  lucideTrash2,
+  lucideVolume2,
   lucideBookmark,
   lucideCalculator,
   lucideClock,
@@ -50,6 +76,55 @@ const TOOLS: Record<string, ToolInfo> = {
   calculate: { running: 'Calculating', done: 'Calculated', icon: 'lucideCalculator' },
   get_current_time: { running: 'Checking the time', done: 'Checked the time', icon: 'lucideClock' },
   run_python: { running: 'Running Python', done: 'Ran Python', icon: 'lucideTerminal' },
+  mac_list_apps: { running: 'Checking apps', done: 'Checked apps', icon: 'lucideAppWindow' },
+  mac_open_app: { running: 'Opening an app', done: 'Opened an app', icon: 'lucideRocket' },
+  mac_quit_app: { running: 'Quitting an app', done: 'Quit an app', icon: 'lucidePower' },
+  mac_list_folder: {
+    running: 'Looking in a folder',
+    done: 'Looked in a folder',
+    icon: 'lucideFolderOpen',
+  },
+  mac_find_files: { running: 'Finding files', done: 'Found files', icon: 'lucideSearch' },
+  mac_read_file: {
+    running: 'Reading a file on the Mac',
+    done: 'Read a file on the Mac',
+    icon: 'lucideFileText',
+  },
+  mac_create_folder: {
+    running: 'Creating a folder',
+    done: 'Created a folder',
+    icon: 'lucideFolderPlus',
+  },
+  mac_move: { running: 'Moving a file', done: 'Moved a file', icon: 'lucideFolderInput' },
+  mac_copy: { running: 'Copying a file', done: 'Copied a file', icon: 'lucideCopy' },
+  mac_trash: { running: 'Moving to the Trash', done: 'Moved to the Trash', icon: 'lucideTrash2' },
+  mac_list_windows: {
+    running: 'Checking windows',
+    done: 'Checked windows',
+    icon: 'lucideAppWindow',
+  },
+  mac_arrange_window: {
+    running: 'Arranging a window',
+    done: 'Arranged a window',
+    icon: 'lucideLayoutGrid',
+  },
+  mac_status: { running: 'Checking the Mac', done: 'Checked the Mac', icon: 'lucideLaptop' },
+  mac_set_volume: {
+    running: 'Changing the volume',
+    done: 'Changed the volume',
+    icon: 'lucideVolume2',
+  },
+  mac_set_dark_mode: {
+    running: 'Changing the appearance',
+    done: 'Changed the appearance',
+    icon: 'lucideMoon',
+  },
+  mac_lock_screen: { running: 'Locking the screen', done: 'Locked the screen', icon: 'lucideLock' },
+  mac_sleep_display: {
+    running: 'Turning the display off',
+    done: 'Turned the display off',
+    icon: 'lucideMonitorOff',
+  },
 };
 
 export function toolInfo(name: string): ToolInfo {

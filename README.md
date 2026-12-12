@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/icon-default.png" width="96" height="96" alt="Ellie logo">
+  <img src="assets/logo/logo-rounded.png" width="96" height="96" alt="Ellie logo">
 </p>
 
 <h1 align="center">Ellie</h1>
@@ -46,6 +46,7 @@
 | --- | --- |
 | **Chat anywhere** | A Telegram bot, a web UI on your Mac, and a native iPhone app over Tailscale. The web UI and the phone share one conversation. |
 | **Tools** | Web search with your own [SearXNG](https://github.com/searxng/searxng), reading web pages, a private workspace folder, reminders, notes, exact arithmetic, and Python in a macOS sandbox with no network and no access to your files. |
+| **Mac control** | Open, quit and arrange apps and windows; find, read, move, copy and trash files in Desktop, Documents and Downloads; volume, dark mode, screen lock and status. Every change to files asks first; there is no shell. |
 | **Approvals** | The exact action, in full, with Approve and Cancel: buttons in Telegram, cards in the web UI, Face ID on the iPhone. Requests expire after two minutes. |
 | **Memory** | Recent history, notes you save, and full-text search over older conversations, so "am I allergic to anything?" finds what you said last week. All local, in SQLite. |
 | **Files and voice** | PDFs and text files, Telegram voice notes (transcribed by NVIDIA) with spoken replies from your Mac, and on-device dictation in the iPhone app. |
