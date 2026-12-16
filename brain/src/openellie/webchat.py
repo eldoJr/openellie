@@ -26,6 +26,7 @@ from .agent import TOOLS_PROMPT, Agent, ConfirmRequest
 from .approvals import ApprovalCenter, PendingApproval
 from .audit import AuditLog
 from .config import Settings
+from .language import AddressFilter, address_note, turn_language, wants_translation
 from .memory import Memory
 from .nim import Message, NimError
 from .persona import Persona
@@ -128,11 +129,12 @@ class WebChat:
             self._approvals.withdraw(stream_id)
             self._busy = False
 
-    def _messages(self, text: str) -> tuple[list[Message], bool]:
+    def _messages(self, text: str) -> tuple[list[Message], bool, str | None]:
         cfg = self._settings
         history, carried = self._memory.history_with_taint(
             WEB_CHAT_ID, cfg.history_messages, MAX_HISTORY_CHARS
         )
+        lang = turn_language(text, history)
         system = self._persona.system_prompt() + self._memory.notes_prompt(WEB_USER_ID)
         if cfg.auto_recall:
             hits = self._memory.recall(
@@ -144,12 +146,13 @@ class WebChat:
             system += (
                 f"{TOOLS_PROMPT}\nCurrent local time: {now:%A %Y-%m-%d %H:%M} ({now.tzname()})."
             )
-        return [Message("system", system), *history, Message("user", text)], carried
+        system += "\n\n" + address_note(lang)
+        return [Message("system", system), *history, Message("user", text)], carried, lang
 
     async def _produce(self, text: str, stream_id: str, queue: asyncio.Queue) -> None:
         put = queue.put_nowait
         try:
-            messages, carried = self._messages(text)
+            messages, carried, lang = self._messages(text)
             if self.agent is not None:
                 routed = self.agent.run(
                     messages,
@@ -159,14 +162,20 @@ class WebChat:
                     # after reading outside content.
                     untrusted_input=carried,
                     taint_source="an earlier answer that used outside content",
+                    language=lang,
                     observe=lambda tool, phase: put(("tool", {"name": tool, "phase": phase})),
                 )
             else:
                 routed = self._router.reply(messages)
             reply: list[str] = []
+            address = AddressFilter(lang, skip=wants_translation(text))
             async for delta in routed:
-                reply.append(delta)
-                put(("delta", delta))
+                if piece := address.feed(delta):
+                    reply.append(piece)
+                    put(("delta", piece))
+            if tail := address.flush():
+                reply.append(tail)
+                put(("delta", tail))
             answer = "".join(reply)
             self._memory.add_exchange(
                 WEB_CHAT_ID, text, answer, tainted=getattr(routed, "read_untrusted", False)

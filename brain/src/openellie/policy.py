@@ -16,6 +16,7 @@ from datetime import date
 from .allowlist import Allowlist
 from .audit import AuditLog
 from .config import Settings
+from .language import detect, say
 
 log = logging.getLogger("openellie.policy")
 
@@ -84,7 +85,7 @@ class Policy:
             return self._deny(
                 user_id,
                 "rate_limited",
-                "One moment, Sir. That is more requests than I can take this minute.",
+                say("rate_limited", detect(text)),
             )
 
         day, count = self._daily.get(user_id, (self._today(), 0))

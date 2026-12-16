@@ -193,7 +193,7 @@ async def test_approving_runs_the_action(tmp_path):
     await bot.handle_update(callback(approve))
     await task
     assert bot.memory.notes(OWNER) == ["likes tea"]
-    assert "✅ Approved" in approval_status(fake)
+    assert "Approved</b>" in approval_status(fake)
     edit = next(p for p in fake.sent("editMessageText") if "reply_markup" in p)
     assert edit["reply_markup"] == {"inline_keyboard": []}  # the buttons are removed
     assert fake.sent("answerCallbackQuery")[0]["text"] == "Approved"
@@ -211,7 +211,7 @@ async def test_cancelling_does_nothing_and_the_model_is_told(tmp_path):
     await bot.handle_update(callback(cancel))
     await task
     assert bot.memory.notes(OWNER) == []
-    assert "❌ Cancelled" in approval_status(fake)
+    assert "Cancelled.</b>" in approval_status(fake)
     told = next(m for m in requests[1]["messages"] if m["role"] == "tool")["content"]
     assert "did NOT" in told or "NOT done" in told
 
@@ -267,7 +267,7 @@ async def test_unanswered_requests_expire_and_nothing_happens(tmp_path):
     )
     await bot.handle_update(msg(OWNER, text="remember x"))
     assert bot.memory.notes(OWNER) == []
-    assert "⌛ Expired" in approval_status(fake)
+    assert "Expired.</b>" in approval_status(fake)
     assert bot._confirms == {}  # nothing is left waiting
 
 
@@ -278,7 +278,7 @@ async def test_cancel_command_declines_what_is_waiting(tmp_path):
     await bot.handle_update(msg(OWNER, text="/cancel", update_id=50))
     await task
     assert bot.memory.notes(OWNER) == []
-    assert "❌ Cancelled" in approval_status(fake)
+    assert "Cancelled.</b>" in approval_status(fake)
     await bot.handle_update(msg(OWNER, text="/cancel", update_id=51))
     assert "nothing to cancel" in fake.sent("sendMessage")[-1]["text"]
 
@@ -314,7 +314,7 @@ async def test_a_planted_instruction_on_a_web_page_cannot_act_without_approval(t
     task = await start(bot, "summarise https://recipes.example/")
     _, cancel = await wait_for_buttons(fake)
     prompt = fake.sent("sendMessage")[0]["text"]
-    assert "wire money" in prompt and "⚠️ This request involves content from outside" in prompt
+    assert "wire money" in prompt and "This involves content from outside" in prompt
     assert bot.reminders.pending(OWNER) == []  # nothing happened yet
     await bot.handle_update(callback(cancel))
     await task
@@ -334,7 +334,8 @@ async def test_due_reminders_are_delivered_once(tmp_path):
     assert await bot.deliver_due_reminders() == 1
     assert fake.sent("sendMessage")[-1] == {
         "chat_id": OWNER,
-        "text": "⏰ Reminder: stretch",
+        "text": "⏰ <b>Reminder</b>\nstretch",
+        "parse_mode": "HTML",
         "link_preview_options": {"is_disabled": True},
     }
     assert await bot.deliver_due_reminders() == 0  # not sent twice
@@ -468,7 +469,7 @@ async def test_after_reading_a_web_page_the_code_prompt_carries_the_warning(tmp_
     )
     task = await start(bot, "read https://x.example/")
     _, cancel = await wait_for_buttons(fake)
-    assert "⚠️ This request involves content from outside" in fake.sent("sendMessage")[0]["text"]
+    assert "This involves content from outside" in fake.sent("sendMessage")[0]["text"]
     await bot.handle_update(callback(cancel))
     await task
     assert sandbox.ran == []

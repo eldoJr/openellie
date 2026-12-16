@@ -192,7 +192,7 @@ async def test_voice_note_is_transcribed_answered_and_spoken(tmp_path, speaking)
     assert stt["messages"][0]["content"][1]["type"] == "input_audio"
     assert chat["messages"][-1] == {"role": "user", "content": "Sure thing"}
     texts = [p["text"] for p in fake.sent("sendMessage")]
-    assert texts[0] == "🎤 Sure thing"  # transcript shown first
+    assert texts[0] == "🎤 <i>Sure thing</i>"  # transcript shown first
     assert len(fake.sent("sendVoice")) == 1 and speaking == ["Sure thing"]
     assert fake.sent("sendChatAction")[-1]["action"] == "record_voice"
     stored = bot.memory.history(OWNER, 10, 10_000)

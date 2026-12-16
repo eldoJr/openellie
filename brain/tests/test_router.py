@@ -261,7 +261,7 @@ async def test_deep_falls_back_to_fast_and_says_so(tmp_path):
     await bot.handle_update(msg(OWNER, text="/deep hard question"))
     assert calls == [HEAVY, HEAVY, FAST]  # one quick retry, then the fallback
     text = last_text(fake)
-    assert text.startswith(FALLBACK_NOTICE) and "from nemotron-3.5-li" in text
+    assert text.startswith("<i>The big model is busy") and "from nemotron-3.5-li" in text
     stored = bot.memory.history(OWNER, 10, 10_000)
     assert stored[0].content == "hard question"  # the /deep prefix is not stored
     assert FALLBACK_NOTICE not in stored[1].content  # the notice is not stored as an answer

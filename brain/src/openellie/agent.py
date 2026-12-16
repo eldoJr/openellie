@@ -20,6 +20,7 @@ from typing import Any
 from .audit import AuditLog
 from .config import Settings
 from .injection import check_outbound, inspect, model_note
+from .language import say
 from .nim import Message, NimError, TextDelta, ToolCall, ToolCalls
 from .router import ModelRouter
 from .tools import Confirm, Permission, ToolContext, ToolError, ToolRegistry, ToolResult
@@ -97,9 +98,7 @@ CLAIM_NOTE = (
     "answer without claiming that anything was done. Do not mention this check or "
     "apologise for it: just give the answer.)"
 )
-NOT_DONE = (
-    "I could not do that properly, Sir: I did not use the tool it needs. Please ask me again."
-)
+NOT_DONE = say("not_done", "en")
 
 
 def claims_action(text: str, *, strict: bool = False) -> bool:
@@ -206,13 +205,10 @@ def describe_source(tool: str, audit: dict) -> str:
     }.get(tool, f"output of {tool}")
 
 
-OUT_OF_STEPS = (
-    "I could not finish that, Sir: none of my tools could do it in the steps I have. "
-    "Tell me how you would like to proceed."
-)
+OUT_OF_STEPS = say("out_of_steps", "en")
 
 
-async def _until_empty_answer(turn, *, after_tools: bool):
+async def _until_empty_answer(turn, *, after_tools: bool, language: str | None = None):
     """The model's events, but after tools ran an empty final answer becomes a plain
     sentence instead of an error (seen live after a run of tool calls)."""
     try:
@@ -220,7 +216,7 @@ async def _until_empty_answer(turn, *, after_tools: bool):
             yield event
     except NimError as exc:
         if after_tools and exc.status is None and "no answer text" in str(exc):
-            yield TextDelta(OUT_OF_STEPS)
+            yield TextDelta(say("out_of_steps", language))
             return
         raise
 
@@ -258,12 +254,14 @@ class Agent:
         untrusted_input: bool = False,
         taint_source: str | None = None,
         observe: Observer | None = None,
+        language: str | None = None,
     ) -> AgentRun:
         """`untrusted_input`: the request itself carries outside content (a file, a photo,
         a forwarded message), so it counts as tainted from the first tool call on."""
         run = AgentRun(
             self, list(messages), ctx, confirm, vision, prefer_heavy, untrusted_input, observe
         )
+        run.language = language
         if untrusted_input:
             run.sources.append(taint_source or "outside content in this conversation")
         return run
@@ -389,6 +387,7 @@ class AgentRun:
         self.fell_back_from: str | None = None
         self.tool_calls = 0
         self.false_claims = 0  # replies dropped for claiming an action no tool performed
+        self.language: str | None = None  # for the few fixed messages the agent writes
         # Where outside content came from, and what looked like instructions in it.
         self.sources: list[str] = []
         self.signals: list[str] = []
@@ -417,7 +416,9 @@ class AgentRun:
             checking = self.tool_calls == 0 and not last_step
             held: list[str] = []
             claim: bool | None = None if checking else False  # None: opening not seen yet
-            events = _until_empty_answer(turn, after_tools=self.tool_calls > 0)
+            events = _until_empty_answer(
+                turn, after_tools=self.tool_calls > 0, language=self.language
+            )
             async for event in events:
                 # Known from the first event on, so the caller can mention a fallback in time.
                 self.model = turn.model or self.model
@@ -447,7 +448,7 @@ class AgentRun:
                     self._messages.append(Message("assistant", "".join(text_parts)))
                     self._messages.append(Message("user", CLAIM_NOTE))
                     continue
-                yield NOT_DONE
+                yield say("not_done", self.language)
                 return
             # It described the action, then really called the tool: keep the words. But a
             # Mac figure stated before the tool ran was guessed, so it is dropped.

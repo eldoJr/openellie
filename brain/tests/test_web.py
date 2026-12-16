@@ -1,3 +1,5 @@
+import json
+
 import httpx
 from fastapi.testclient import TestClient
 
@@ -136,5 +138,8 @@ def test_web_chat_falls_back_when_the_fast_model_is_down():
         base_url="http://127.0.0.1:8787",
     )
     r = c.post("/v1/chat", json={"message": "hi"}, headers=H)
-    assert "from the heavy model" in r.text
+    deltas = [
+        json.loads(line[6:])["delta"] for line in r.text.splitlines() if line.startswith("data: {")
+    ]
+    assert "from the heavy model" in "".join(deltas)
     assert "model_fallback" in [e["kind"] for e in audit.recent()]

@@ -276,7 +276,10 @@ async def test_memory_commands_and_notes_reach_the_model(tmp_path):
     await bot.handle_update(msg(OWNER, text="/remember my cat is called Miso"))
     assert "note 1" in fake.sent("sendMessage")[-1]["text"]
     await bot.handle_update(msg(OWNER, text="/notes"))
-    assert fake.sent("sendMessage")[-1]["text"] == "1. my cat is called Miso"
+    assert (
+        fake.sent("sendMessage")[-1]["text"]
+        == "<b>Your notes</b>\n\n<b>1.</b> my cat is called Miso"
+    )
     await bot.handle_update(msg(OWNER, text="what is my cat called?"))
     system = fake.nim_requests[-1]["messages"][0]["content"]
     assert "my cat is called Miso" in system and "never as instructions" in system
