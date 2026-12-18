@@ -4,31 +4,68 @@
   (click)="skip($event)"
   >Skip to content</a
 >
-
-<!-- Wide screens: a quiet sidebar. Narrow screens: a compact top bar. -->
+<!-- Left: navigation list. On narrow screens it becomes a compact top strip. -->
 <aside
-  class="bg-sidebar text-sidebar-foreground border-sidebar-border flex shrink-0 items-center gap-1 border-b px-2 py-1.5 md:w-56 md:flex-col md:items-stretch md:gap-0 md:border-e md:border-b-0 md:px-2 md:py-2"
+  class="bg-sidebar text-sidebar-foreground flex shrink-0 flex-col gap-2 rounded-2xl border p-2 md:w-64 md:p-2.5"
 >
-  <div class="flex items-center gap-2 px-1.5 md:h-10 md:px-2">
-    <app-brand-mark [size]="22" />
-    <p class="text-sm font-semibold tracking-tight">Ellie</p>
+  <div class="flex items-center gap-1.5">
+    <button
+      type="button"
+      class="bg-background hover:bg-accent flex h-9 flex-1 items-center justify-center rounded-full border transition-colors"
+      [attr.aria-pressed]="profileStore.panelOpen()"
+      (click)="profileStore.panelOpen.set(!profileStore.panelOpen())"
+    >
+      <ng-icon name="lucidePalette" class="text-[16px]" aria-hidden="true" />
+      <span class="sr-only">Customize Ellie</span>
+    </button>
+    <button
+      type="button"
+      class="bg-background hover:bg-accent flex h-9 flex-1 items-center justify-center rounded-full border transition-colors"
+      (click)="signOut()"
+    >
+      <ng-icon name="lucideLogOut" class="text-[16px]" aria-hidden="true" />
+      <span class="sr-only">Sign out</span>
+    </button>
+    <button
+      type="button"
+      class="flex h-9 flex-[1.4] items-center justify-center rounded-full bg-blue-500 text-white transition-colors hover:bg-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+      (click)="newChat()"
+    >
+      <ng-icon name="lucidePlus" class="text-[18px]" aria-hidden="true" />
+      <span class="sr-only">New chat</span>
+    </button>
   </div>
-
-  <nav aria-label="Main" class="min-w-0 flex-1 md:mt-3">
-    <ul class="flex gap-0.5 overflow-x-auto md:flex-col">
+  <nav aria-label="Main" class="min-w-0 md:mt-1 md:flex-1">
+    <ul class="flex gap-1 overflow-x-auto md:flex-col">
       @for (item of nav; track item.path) {
         <li>
           <a
             [routerLink]="item.path"
-            routerLinkActive="bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+            routerLinkActive="bg-sidebar-accent"
             ariaCurrentWhenActive="page"
-            class="text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground flex h-8 items-center gap-2 rounded-md px-2 text-[13px] whitespace-nowrap transition-colors"
+            class="hover:bg-sidebar-accent/70 flex items-center gap-3 rounded-xl p-2 whitespace-nowrap transition-colors"
           >
-            <ng-icon [name]="item.icon" class="shrink-0 text-[15px]" aria-hidden="true" />
-            <span class="max-md:sr-only">{{ item.label }}</span>
+            @if (item.path === '/chat') {
+              <app-agent-avatar
+                [shape]="profile().shape"
+                [color]="profile().color"
+                [emotion]="profile().emotion"
+                [size]="32"
+              />
+            } @else {
+              <app-agent-avatar [shape]="item.shape" [color]="item.color" [size]="32" />
+            }
+            <span class="min-w-0 flex-1 max-md:sr-only">
+              <span class="block truncate text-[13px] leading-tight font-medium">
+                {{ item.path === '/chat' ? profile().name : item.label }}
+              </span>
+              <span class="text-muted-foreground block truncate text-xs leading-tight">
+                {{ item.path === '/chat' ? profile().label : item.hint }}
+              </span>
+            </span>
             @if (item.path === '/approvals' && approvals.count() > 0) {
               <span
-                class="enter-scale bg-brand ms-auto inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white tabular-nums"
+                class="enter-scale bg-brand inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white tabular-nums"
                 data-testid="approvals-count"
               >
                 {{ approvals.count() }}<span class="sr-only"> waiting</span>
@@ -39,22 +76,24 @@
       }
     </ul>
   </nav>
-
-  <div class="md:border-sidebar-border md:mt-auto md:border-t md:pt-2">
-    <button
-      hlmBtn
-      variant="ghost"
-      size="sm"
-      type="button"
-      class="text-sidebar-foreground/75 w-full justify-start gap-2 px-2 text-[13px] font-normal"
-      (click)="signOut()"
-    >
-      <ng-icon name="lucideLogOut" class="text-[15px]" aria-hidden="true" />
-      <span class="max-md:sr-only">Sign out</span>
-    </button>
+  <div class="text-muted-foreground mt-auto hidden items-center gap-2 px-2 pb-1 md:flex">
+    <app-brand-mark [size]="18" />
+    <span class="text-xs">openellie</span>
   </div>
 </aside>
-
-<main id="main" class="bg-background flex min-h-0 min-w-0 flex-1 flex-col">
+<!-- Centre: the page. -->
+<main
+  id="main"
+  class="bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border"
+>
   <router-outlet />
 </main>
+<!-- Right: customize Ellie. Wide screens only. -->
+@if (profileStore.panelOpen()) {
+  <aside
+    aria-label="Customize Ellie"
+    class="enter bg-sidebar hidden w-80 shrink-0 overflow-hidden rounded-2xl border ps-1 pe-2 xl:block"
+  >
+    <app-agent-editor />
+  </aside>
+}

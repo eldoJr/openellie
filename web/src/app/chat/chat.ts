@@ -5,12 +5,11 @@ import {
   lucideBan,
   lucideCircleX,
   lucidePlus,
+  lucideShieldCheck,
   lucideSquare,
   lucideTriangleAlert,
 } from '@ng-icons/lucide';
 import { HlmBubbleImports } from '@spartan-ng/helm/bubble';
-import { HlmButtonImports } from '@spartan-ng/helm/button';
-import { HlmKbdImports } from '@spartan-ng/helm/kbd';
 import { HlmMessageImports } from '@spartan-ng/helm/message';
 import { HlmMessageScrollerImports } from '@spartan-ng/helm/message-scroller';
 import { HlmSpinnerImports } from '@spartan-ng/helm/spinner';
@@ -19,8 +18,8 @@ import { ToolPhase } from '../core/api.service';
 import { ApprovalsStore } from '../core/approvals.store';
 import { ChatItem, ChatStore } from '../core/chat.store';
 import { ApprovalCard } from '../shared/approval-card';
-import { BrandMark } from '../shared/brand';
-import { PageHeader } from '../shared/page-header';
+import { ProfileStore } from '../core/profile.store';
+import { AgentAvatar } from '../shared/agent-avatar';
 import { RichText } from '../shared/rich-text';
 import { TOOL_ICONS, toolInfo } from '../shared/tools';
 
@@ -29,15 +28,12 @@ import { TOOL_ICONS, toolInfo } from '../shared/tools';
   imports: [
     NgIcon,
     HlmBubbleImports,
-    HlmButtonImports,
-    HlmKbdImports,
     HlmMessageImports,
     HlmMessageScrollerImports,
     HlmSpinnerImports,
     HlmTraceImports,
     ApprovalCard,
-    BrandMark,
-    PageHeader,
+    AgentAvatar,
     RichText,
   ],
   providers: [
@@ -47,6 +43,7 @@ import { TOOL_ICONS, toolInfo } from '../shared/tools';
       lucideBan,
       lucideCircleX,
       lucidePlus,
+      lucideShieldCheck,
       lucideSquare,
       lucideTriangleAlert,
     }),
@@ -57,6 +54,7 @@ import { TOOL_ICONS, toolInfo } from '../shared/tools';
 export class Chat implements OnInit {
   protected readonly store = inject(ChatStore);
   private readonly approvals = inject(ApprovalsStore);
+  protected readonly profile = inject(ProfileStore).profile;
   protected readonly draft = signal('');
   protected readonly suggestions = [
     'Search the web for today’s top tech news',
